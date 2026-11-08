@@ -1,80 +1,107 @@
 # Contributing to PitPerks Workshop Manager
 
-Thank you for contributing! To keep the codebase stable and coordinate across the frontend and backend smoothly, all teammates follow the workflow described below.
+Thank you for contributing! To maintain system stability, keep the codebase clean, and coordinate smoothly between frontend and backend work, all contributors follow the team workflow outlined below.
 
 ---
 
-## 1. Project Roles & Workflow
+## 1. Project Governance & Roles
 
-- **Project Lead**: Defines requirements, creates and assigns GitHub issues, conducts code reviews, and performs all merges into `main`.
-- **Teammates**:
-  1. Pick up only issues assigned to you.
-  2. Branch off the latest `main`.
-  3. Keep pull requests focused on the assigned task.
-  4. Ensure all checks pass and document test evidence in your PR.
+- **Project Lead**: Defines and assigns issues, coordinates architectural decisions, reviews all pull requests, and holds exclusive merge authority for the `main` branch.
+- **Contributors**:
+  1. Work strictly on issues that have been assigned to you by the project lead.
+  2. Create a dedicated task branch off the latest `main`.
+  3. Ensure all local automated tests and build checks pass.
+  4. Submit a Pull Request using the repository template and link the assigned issue.
+  5. Address review feedback promptly. Do not merge your own pull requests.
 
 ---
 
-## 2. Branching and Development Flow
+## 2. Branching & Development Workflow
 
-1. **Sync with `main` before starting:**
-   ```bash
-   git checkout main
-   git pull origin main
-   ```
+### Step 1: Sync with Latest `main`
+Always pull the latest changes before branching:
+```bash
+git checkout main
+git pull origin main
+```
 
-2. **Create a task branch:**
-   Use clear branch naming:
-   - `feature/<issue-number>-<short-description>` (e.g., `feature/12-booking-cancellation`)
-   - `fix/<issue-number>-<short-description>` (e.g., `fix/45-tax-calculation-rounding`)
-   - `chore/<issue-number>-<short-description>` (e.g., `chore/78-update-deps`)
+### Step 2: Create a Focused Task Branch
+Name your branch according to the task type and issue number:
+- `feature/<issue-number>-<short-description>` (e.g., `feature/2-frontend-login-ui`)
+- `fix/<issue-number>-<short-description>` (e.g., `fix/5-dynamic-calendar-dates`)
+- `chore/<issue-number>-<short-description>` (e.g., `chore/18-isolated-test-database`)
 
-   ```bash
-   git checkout -b feature/12-booking-cancellation
-   ```
+```bash
+git checkout -b feature/2-frontend-login-ui
+```
 
-3. **Install dependencies & build locally:**
-   ```bash
-   # From root:
-   pnpm install # or npm install
-   npm run build
-   npm test
-   ```
+### Step 3: Run Local Checks Frequently
+Before staging files, verify that your changes do not break existing functionality:
+```bash
+# Frontend domain tests (must pass):
+npm test
+
+# Frontend TypeScript compile and Vite bundle (must succeed without errors):
+npm run build
+
+# Backend PostgreSQL integration tests (if touching backend):
+npm run test:backend
+```
 
 ---
 
 ## 3. Cross-Stack Coordination (Frontend & Backend)
 
-When a task spans both the frontend and backend, follow these coordination rules:
+Many tasks in PitPerks span both the React client and the Express/PostgreSQL API. When working on full-stack features, follow these coordination rules:
 
-1. **Agree on the API contract first:**
-   - Define the endpoint path, HTTP method, query/body schema, and status codes before implementation.
-   - Reference `backend/API_REQUIREMENTS.md` and existing route conventions in `backend/src/modules/`.
-2. **Dependent PRs & Merge Order:**
-   - If changes require separate PRs (e.g., backend API first, then frontend UI), explicitly declare the dependency in both PR descriptions.
-   - **Database migrations and backend endpoints must be merged and deployed before frontend changes that depend on them.**
-   - Include the merge order in the PR summary (e.g., `"Merge backend PR #14 first, then this frontend PR #15"`).
-3. **Backward Compatibility:**
-   - Avoid breaking changes to existing endpoints that frontend mock fixtures or active pages rely on.
+### A. Agree on the API Contract First
+Before writing frontend hooks or backend routes, contributors must agree on:
+1. **Endpoint Path & Method**: (e.g., `POST /api/work-orders/:id/transitions`)
+2. **Request Headers**: (e.g., `Content-Type: application/json`, `Authorization: Bearer <token>`, `Idempotency-Key`)
+3. **Request Body Schema**: Field names, data types, and required vs. optional properties. Refer to [`backend/API_REQUIREMENTS.md`](backend/API_REQUIREMENTS.md).
+4. **Response Payloads & HTTP Status Codes**:
+   - `200 OK` / `201 Created` for successful operations.
+   - `400 Bad Request` / `422 Unprocessable Entity` with `{ code, message, fields }` for validation or business rule errors.
+   - `401 Unauthorized` for missing/invalid auth tokens.
+   - `403 Forbidden` for permission or tenant boundary violations.
+   - `404 Not Found` for missing resources.
+
+### B. Flagging Dependent PRs & Required Merge Order
+If a feature requires separate frontend and backend pull requests:
+- Explicitly declare the dependency at the top of both PR descriptions.
+- **Database migrations and backend endpoints must be reviewed, merged, and deployed before frontend PRs that consume them.**
+- Example callout in PR description:
+  > ⚠️ **Merge Order**: Depends on backend PR #14. Do NOT merge this frontend PR until PR #14 is merged and migrations are applied on staging.
+
+### C. Backward Compatibility
+Do not break existing endpoints or mock fixture schemas that other active pages depend on. If an endpoint payload must change, support the legacy fields temporarily or coordinate with the author of the dependent frontend view.
 
 ---
 
-## 4. Testing Requirements
+## 4. What to Report in Your Pull Request
 
-Before opening a pull request:
-- **Frontend changes**: Run `npm test` (domain tests) and `npm run build` (type check & bundling).
-- **Backend changes**: Ensure PostgreSQL is running, then run `cd backend && npm test`. If introducing new endpoints or business rules, add corresponding integration tests in `backend/test/`.
-- **Manual verification**: Verify the user flow in the browser at `http://localhost:8443`.
+Every pull request must use the standard template ([`.github/pull_request_template.md`](.github/pull_request_template.md)) and document the following details:
+
+1. **Linked Issue**: Include `Closes #<issue-number>` or `Fixes #<issue-number>` so the issue closes automatically upon merge.
+2. **UI Changes (Mandatory for Frontend PRs)**:
+   - Attach **before & after screenshots** or a screen recording demonstrating desktop and mobile responsive layouts.
+   - Verify that font sizes remain readable (≥12px) and touch targets are easy to tap.
+3. **API Changes**:
+   - List added or modified endpoints with sample request/response JSON.
+4. **Database Changes**:
+   - Note new migrations in `backend/src/db/migrations/` (e.g., `009_*.sql`).
+   - Confirm migrations apply cleanly with `npm run migrate` and seed scripts remain idempotent.
+5. **Environment Variable Changes**:
+   - Any new variable must be added with a safe placeholder in `backend/.env.example` or `frontend/.env.example`.
+   - **Never commit real credentials or `.env` files.**
+6. **Testing Evidence**:
+   - Detail the automated checks run (`npm test`, `npm run build`, `npm run test:backend`) and outline manual test steps to reproduce your verification.
 
 ---
 
-## 5. Opening a Pull Request
+## 5. Code Review & Merging
 
-1. **Link the assigned issue:** Include `Closes #<issue-number>` or `Fixes #<issue-number>` in your PR description.
-2. **Fill out the Pull Request Template:**
-   - Summarize what was changed and why.
-   - Attach **before/after screenshots** for any UI changes.
-   - Highlight any **new environment variables, database migrations, or API changes**.
-   - Detail the manual and automated test steps performed.
-3. **Code Review:** The project lead will review your PR, request changes if needed, and merge it into `main`. Do not merge your own PRs.
-
+1. Once your PR is open, the project lead will review your code.
+2. Automated GitHub Actions CI must pass with a green checkmark (`✓ Lint, Test & Build`).
+3. Make requested revisions on your branch and push them; the PR updates automatically.
+4. Once approved, the project lead will merge the PR into `main`.
