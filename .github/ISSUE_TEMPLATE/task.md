@@ -25,3 +25,4 @@ A clear, concise summary of the feature or bug to implement.
 - [ ] Backend tests pass (`npm run test:backend`) if backend is modified
 - [ ] UI screenshots provided in PR (for frontend tasks)
 - [ ] Pull request links this issue and passes code review before merge
+
