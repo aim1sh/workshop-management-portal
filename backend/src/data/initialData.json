@@ -1,0 +1,167 @@
+{
+  "workshop": {
+    "name": "AutoCare Workshop",
+    "location": "Gulberg III, Lahore · Main branch",
+    "phone": "042 35761234",
+    "email": "hello@autocare.example",
+    "address": "24 Main Boulevard, Gulberg III, Lahore",
+    "timezone": "Asia/Karachi",
+    "currency": "PKR",
+    "operatingHours": "09:00 - 18:00 (Mon - Sat)"
+  },
+  "technicians": ["Ali Raza", "Usman Shah", "Hassan Ali"],
+  "bookings": [
+    {
+      "id": "BK-1048",
+      "customer": "Ahmed Khan",
+      "phone": "0300 1234567",
+      "vehicle": "Toyota Corolla",
+      "plate": "LEA-2847",
+      "service": "Oil & filter change",
+      "time": "09:00",
+      "date": "2024-10-24",
+      "technician": "Ali Raza",
+      "status": "Checked In",
+      "source": "PitPerks"
+    },
+    {
+      "id": "BK-1049",
+      "customer": "Sara Malik",
+      "phone": "0321 7654321",
+      "vehicle": "Honda Civic",
+      "plate": "LEB-9132",
+      "service": "Brake inspection",
+      "time": "09:30",
+      "date": "2024-10-24",
+      "technician": "Usman Shah",
+      "status": "In Progress",
+      "source": "Manual"
+    },
+    {
+      "id": "BK-1050",
+      "customer": "Bilal Ahmed",
+      "phone": "0333 9876543",
+      "vehicle": "Suzuki Swift",
+      "plate": "LED-5621",
+      "service": "Wheel alignment",
+      "time": "10:00",
+      "date": "2024-10-24",
+      "technician": "Hassan Ali",
+      "status": "Confirmed",
+      "source": "PitPerks"
+    },
+    {
+      "id": "BK-1051",
+      "customer": "Fatima Asif",
+      "phone": "0301 4567890",
+      "vehicle": "Kia Sportage",
+      "plate": "LEF-7084",
+      "service": "AC diagnostics",
+      "time": "10:30",
+      "date": "2024-10-24",
+      "technician": "Ali Raza",
+      "status": "Pending",
+      "source": "PitPerks"
+    },
+    {
+      "id": "BK-1052",
+      "customer": "Omar Farooq",
+      "phone": "0322 2345678",
+      "vehicle": "Hyundai Tucson",
+      "plate": "LEG-3390",
+      "service": "General inspection",
+      "time": "11:00",
+      "date": "2024-10-24",
+      "technician": "Usman Shah",
+      "status": "Confirmed",
+      "source": "Manual"
+    },
+    {
+      "id": "BK-1053",
+      "customer": "Ayesha Rehman",
+      "phone": "0302 8765432",
+      "vehicle": "Honda City",
+      "plate": "LEH-4206",
+      "service": "Battery check",
+      "time": "11:30",
+      "date": "2024-10-24",
+      "technician": "Hassan Ali",
+      "status": "Confirmed",
+      "source": "PitPerks"
+    }
+  ],
+  "workOrders": [
+    {
+      "id": "WO-2041",
+      "customer": "Ahmed Khan",
+      "vehicle": "Toyota Corolla",
+      "plate": "LEA-2847",
+      "service": "Oil & filter change",
+      "technician": "Ali Raza",
+      "status": "Inspection",
+      "priority": "Normal",
+      "due": "11:30 AM",
+      "amount": 8500
+    },
+    {
+      "id": "WO-2042",
+      "customer": "Sara Malik",
+      "vehicle": "Honda Civic",
+      "plate": "LEB-9132",
+      "service": "Brake pads & rotor service",
+      "technician": "Usman Shah",
+      "status": "In Progress",
+      "priority": "High",
+      "due": "12:00 PM",
+      "amount": 24500
+    },
+    {
+      "id": "WO-2038",
+      "customer": "Bilal Ahmed",
+      "vehicle": "Suzuki Swift",
+      "plate": "LED-5621",
+      "service": "Suspension & wheel alignment",
+      "technician": "Hassan Ali",
+      "status": "Awaiting Approval",
+      "priority": "Normal",
+      "due": "02:00 PM",
+      "amount": 18500
+    },
+    {
+      "id": "WO-2039",
+      "customer": "Fatima Asif",
+      "vehicle": "Kia Sportage",
+      "plate": "LEF-7084",
+      "service": "AC compressor replacement",
+      "technician": "Ali Raza",
+      "status": "Waiting for Parts",
+      "priority": "High",
+      "due": "03:00 PM",
+      "amount": 42000
+    },
+    {
+      "id": "WO-2040",
+      "customer": "Omar Farooq",
+      "vehicle": "Hyundai Tucson",
+      "plate": "LEG-3390",
+      "service": "Periodic maintenance",
+      "technician": "Usman Shah",
+      "status": "Ready for Pickup",
+      "priority": "Normal",
+      "due": "10:00 AM",
+      "amount": 15500
+    },
+    {
+      "id": "WO-2043",
+      "customer": "Ayesha Rehman",
+      "vehicle": "Honda City",
+      "plate": "LEH-4206",
+      "service": "Battery replacement",
+      "technician": "Hassan Ali",
+      "status": "Quality Check",
+      "priority": "Normal",
+      "due": "01:00 PM",
+      "amount": 21000
+    }
+  ]
+}

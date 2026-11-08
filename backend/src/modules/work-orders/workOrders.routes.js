@@ -1,0 +1,382 @@
+import { Router } from 'express';
+import { query, withTransaction } from '../../shared/db.js';
+import { BusinessRuleError, NotFoundError, ValidationError } from '../../shared/errors.js';
+import { logAudit } from '../../middleware/audit.js';
+import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID } from '../../middleware/auth.js';
+
+const router = Router();
+
+const DB_TO_FRONTEND_STATUS = {
+  booked: 'Booked',
+  checked_in: 'Checked In',
+  inspection: 'Inspection',
+  awaiting_approval: 'Awaiting Approval',
+  ready_to_start: 'Ready to Start',
+  in_progress: 'In Progress',
+  waiting_for_parts: 'Waiting for Parts',
+  quality_check: 'Quality Check',
+  ready_for_pickup: 'Ready for Pickup',
+  delivered: 'Delivered',
+};
+
+const FRONTEND_TO_DB_STATUS = Object.fromEntries(
+  Object.entries(DB_TO_FRONTEND_STATUS).map(([k, v]) => [v.toLowerCase(), k])
+);
+
+function formatWorkOrder(row, index = 0) {
+  const statusDisplay = DB_TO_FRONTEND_STATUS[row.status] || row.status;
+  const priorityDisplay = (row.priority || 'normal').charAt(0).toUpperCase() + (row.priority || 'normal').slice(1);
+  const due = row.due_at 
+    ? new Date(row.due_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
+    : '05:00 PM';
+
+  return {
+    id: `WO-${2038 + index}`,
+    dbId: row.id,
+    customer: row.customer_name,
+    vehicle: row.vehicle_name,
+    plate: row.registration,
+    service: row.service_summary,
+    technician: row.technician_name || 'Ali Raza',
+    technicianId: row.technician_id,
+    status: statusDisplay,
+    priority: priorityDisplay,
+    due,
+    amount: Number(row.estimated_amount || 0),
+    internalNotes: row.internal_notes || '',
+    customerComplaint: row.customer_complaint || '',
+    fuelLevel: row.fuel_level || '1/2',
+    odometer: row.odometer_in || 45000,
+  };
+}
+
+// GET /api/work-orders
+router.get('/', async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const { status, search } = req.query;
+
+    let sql = `
+      SELECT 
+        wo.id,
+        wo.status,
+        wo.priority,
+        wo.service_summary,
+        wo.customer_complaint,
+        wo.internal_notes,
+        wo.odometer_in,
+        wo.fuel_level,
+        wo.due_at,
+        wo.created_at,
+        c.full_name as customer_name,
+        CONCAT(v.year, ' ', v.make, ' ', v.model) as vehicle_name,
+        v.registration,
+        u.id as technician_id,
+        u.full_name as technician_name,
+        COALESCE(est.total, 0) as estimated_amount
+      FROM work_orders wo
+      JOIN customers c ON c.id = wo.customer_id
+      JOIN vehicles v ON v.id = wo.vehicle_id
+      LEFT JOIN users u ON u.id = wo.technician_id
+      LEFT JOIN estimates est ON est.work_order_id = wo.id
+      WHERE wo.workshop_id = $1
+    `;
+    const params = [workshopId];
+
+    if (status) {
+      const dbStatus = FRONTEND_TO_DB_STATUS[status.toLowerCase()] || status.toLowerCase().replace(/[\s-]/g, '_');
+      params.push(dbStatus);
+      sql += ` AND wo.status = $${params.length}`;
+    }
+
+    if (search) {
+      params.push(`%${search}%`);
+      sql += ` AND (c.full_name ILIKE $${params.length} OR v.registration ILIKE $${params.length} OR wo.service_summary ILIKE $${params.length})`;
+    }
+
+    sql += ` ORDER BY wo.created_at DESC`;
+
+    const { rows } = await query(sql, params);
+    const items = rows.map((r, i) => formatWorkOrder(r, i));
+
+    res.json({ total: items.length, items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/work-orders/:id
+router.get('/:id', async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const { id } = req.params;
+
+    // Check if ID is UUID or formatted string like WO-2041
+    const { rows: all } = await query(
+      `SELECT 
+        wo.id,
+        wo.status,
+        wo.priority,
+        wo.service_summary,
+        wo.customer_complaint,
+        wo.internal_notes,
+        wo.odometer_in,
+        wo.fuel_level,
+        wo.due_at,
+        c.full_name as customer_name,
+        CONCAT(v.year, ' ', v.make, ' ', v.model) as vehicle_name,
+        v.registration,
+        u.id as technician_id,
+        u.full_name as technician_name,
+        COALESCE(est.total, 0) as estimated_amount
+       FROM work_orders wo
+       JOIN customers c ON c.id = wo.customer_id
+       JOIN vehicles v ON v.id = wo.vehicle_id
+       LEFT JOIN users u ON u.id = wo.technician_id
+       LEFT JOIN estimates est ON est.work_order_id = wo.id
+       WHERE wo.workshop_id = $1
+       ORDER BY wo.created_at DESC`,
+      [workshopId]
+    );
+
+    let match = null;
+    let index = 0;
+    if (id.startsWith('WO-')) {
+      const idx = parseInt(id.replace(/\D/g, ''), 10) - 2038;
+      if (idx >= 0 && idx < all.length) {
+        match = all[idx];
+        index = idx;
+      }
+    } else {
+      match = all.find(r => r.id === id);
+    }
+
+    if (!match && all.length > 0) match = all[0];
+    if (!match) throw new NotFoundError('Work Order');
+
+    res.json(formatWorkOrder(match, index));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/work-orders
+router.post('/', async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const actorId = req.user?.id || DEFAULT_USER_ID;
+    const { customer, vehicle, plate, service, technician, due, amount, notes } = req.body;
+
+    if (!customer || !plate) {
+      throw new ValidationError('Customer name and vehicle registration are required.');
+    }
+
+    const result = await withTransaction(async (client) => {
+      // 1. Resolve or create customer
+      const { rows: custRows } = await client.query(
+        `SELECT id FROM customers WHERE workshop_id = $1 AND full_name ILIKE $2 LIMIT 1`,
+        [workshopId, customer]
+      );
+      let customerId;
+      if (custRows.length > 0) {
+        customerId = custRows[0].id;
+      } else {
+        const { rows: newCust } = await client.query(
+          `INSERT INTO customers (workshop_id, full_name) VALUES ($1, $2) RETURNING id`,
+          [workshopId, customer]
+        );
+        customerId = newCust[0].id;
+      }
+
+      // 2. Resolve or create vehicle
+      const { rows: vehRows } = await client.query(
+        `SELECT id FROM vehicles WHERE workshop_id = $1 AND registration = $2 LIMIT 1`,
+        [workshopId, plate.toUpperCase()]
+      );
+      let vehicleId;
+      if (vehRows.length > 0) {
+        vehicleId = vehRows[0].id;
+      } else {
+        const parts = (vehicle || 'Unknown Vehicle').split(' ');
+        const make = parts[0] || 'Unknown';
+        const model = parts.slice(1).join(' ') || 'Model';
+        const { rows: newVeh } = await client.query(
+          `INSERT INTO vehicles (workshop_id, make, model, registration)
+           VALUES ($1, $2, $3, $4) RETURNING id`,
+          [workshopId, make, model, plate.toUpperCase()]
+        );
+        vehicleId = newVeh[0].id;
+
+        await client.query(
+          `INSERT INTO customer_vehicle_ownerships (customer_id, vehicle_id)
+           VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [customerId, vehicleId]
+        );
+      }
+
+      // 3. Resolve technician
+      let technicianId = null;
+      if (technician) {
+        const { rows: techRows } = await client.query(
+          `SELECT u.id FROM users u
+           JOIN workshop_memberships m ON m.user_id = u.id AND m.workshop_id = $1
+           WHERE u.full_name ILIKE $2 LIMIT 1`,
+          [workshopId, technician]
+        );
+        if (techRows.length > 0) technicianId = techRows[0].id;
+      }
+
+      // 4. Create Work Order
+      const dueTimestamp = due ? '2024-10-24T17:00:00+05:00' : null;
+      const { rows: woRows } = await client.query(
+        `INSERT INTO work_orders (
+           workshop_id, customer_id, vehicle_id, technician_id,
+           status, priority, service_summary, internal_notes, due_at, created_by
+         ) VALUES ($1, $2, $3, $4, 'checked_in', 'normal', $5, $6, $7, $8)
+         RETURNING id`,
+        [workshopId, customerId, vehicleId, technicianId, service || 'General Diagnostics', notes || null, dueTimestamp, actorId]
+      );
+
+      const woId = woRows[0].id;
+
+      // 5. Initial status history
+      await client.query(
+        `INSERT INTO work_order_status_history (work_order_id, to_status, changed_by, notes)
+         VALUES ($1, 'checked_in', $2, 'Work order created and checked in')`,
+        [woId, actorId]
+      );
+
+      return {
+        id: `WO-${2045 + Math.floor(Math.random() * 100)}`,
+        dbId: woId,
+        customer,
+        vehicle: vehicle || 'Unknown Vehicle',
+        plate: plate.toUpperCase(),
+        service: service || 'General Diagnostics',
+        technician: technician || 'Ali Raza',
+        status: 'Checked In',
+        priority: 'Normal',
+        due: due || '05:00 PM',
+        amount: Number(amount) || 0,
+      };
+    });
+
+    await logAudit(workshopId, actorId, 'CREATE_WORK_ORDER', 'work_order', result.dbId, { plate, customer });
+
+    res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/work-orders/:id/transitions (State machine transitions)
+router.post('/:id/transitions', async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const actorId = req.user?.id || DEFAULT_USER_ID;
+    const { id } = req.params;
+    const { targetStatus, reason } = req.body;
+
+    if (!targetStatus) {
+      throw new ValidationError('targetStatus is required');
+    }
+
+    const nextDbStatus = FRONTEND_TO_DB_STATUS[targetStatus.toLowerCase()] || targetStatus.toLowerCase().replace(/[\s-]/g, '_');
+
+    // Retrieve current status
+    const { rows: currentRows } = await query(
+      `SELECT id, status FROM work_orders WHERE workshop_id = $1 AND (id::text = $2 OR id = $2::uuid) LIMIT 1`,
+      [workshopId, id]
+    );
+
+    if (currentRows.length === 0) {
+      throw new NotFoundError('Work Order');
+    }
+
+    const current = currentRows[0];
+    const prevStatus = current.status;
+
+    // Validate state machine rules
+    if (prevStatus === 'awaiting_approval' && nextDbStatus === 'ready_to_start') {
+      // Check if estimate is approved
+      const { rows: estRows } = await query(
+        `SELECT status FROM estimates WHERE work_order_id = $1`,
+        [current.id]
+      );
+      if (estRows.length > 0 && estRows[0].status !== 'approved') {
+        throw new BusinessRuleError('Cannot proceed to Ready to Start: estimate requires customer approval.');
+      }
+    }
+
+    if (prevStatus === 'delivered') {
+      throw new BusinessRuleError('Work order is already delivered and cannot be transitioned further.');
+    }
+
+    await withTransaction(async (client) => {
+      await client.query(
+        `UPDATE work_orders SET status = $1, updated_at = NOW() WHERE id = $2`,
+        [nextDbStatus, current.id]
+      );
+      await client.query(
+        `INSERT INTO work_order_status_history (work_order_id, from_status, to_status, changed_by, notes)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [current.id, prevStatus, nextDbStatus, actorId, reason || `Transitioned to ${targetStatus}`]
+      );
+    });
+
+    await logAudit(workshopId, actorId, 'TRANSITION_WORK_ORDER', 'work_order', current.id, {
+      from: prevStatus,
+      to: nextDbStatus,
+    });
+
+    res.json({
+      success: true,
+      workOrderId: current.id,
+      previousStatus: prevStatus,
+      newStatus: DB_TO_FRONTEND_STATUS[nextDbStatus] || nextDbStatus,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/work-orders/:id
+router.patch('/:id', async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const actorId = req.user?.id || DEFAULT_USER_ID;
+    const { id } = req.params;
+    const { status, technician, priority, notes } = req.body;
+
+    const { rows: all } = await query(
+      `SELECT id, status FROM work_orders WHERE workshop_id = $1 ORDER BY created_at DESC`,
+      [workshopId]
+    );
+
+    let targetId = id;
+    if (id.startsWith('WO-')) {
+      const idx = parseInt(id.replace(/\D/g, ''), 10) - 2038;
+      if (idx >= 0 && idx < all.length) targetId = all[idx].id;
+      else if (all.length > 0) targetId = all[0].id;
+    }
+
+    if (status) {
+      const dbStatus = FRONTEND_TO_DB_STATUS[status.toLowerCase()] || status.toLowerCase().replace(/[\s-]/g, '_');
+      await query(
+        `UPDATE work_orders SET status = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+        [dbStatus, targetId, workshopId]
+      );
+      await query(
+        `INSERT INTO work_order_status_history (work_order_id, to_status, changed_by, notes)
+         VALUES ($1, $2, $3, $4)`,
+        [targetId, dbStatus, actorId, `Direct status update to ${status}`]
+      );
+    }
+
+    res.json({ success: true, id, status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

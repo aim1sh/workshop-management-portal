@@ -1,0 +1,59 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build and preview outputs
+dist/
+dist-ssr/
+build/
+*.tsbuildinfo
+.vite/
+vite.config.*.timestamp-*
+
+# Environment files - ignore real env files, allow examples
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Operating system files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Logs and runtime debugging
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+*-debug.log*
+
+# Test coverage and reports
+coverage/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Local databases, dumps, and temporary files
+*.dump
+*.sql.dump
+*.sqlite
+*.sqlite3
+*.db
+.tmp/
+.tmp-*
+.cache/
+.claude-replay.*
+
+# Platform-managed agent/Figma state, not project source
+/.figma/design-context/
+/.plugins/
+/.opencode-skills/
