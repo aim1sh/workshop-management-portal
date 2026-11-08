@@ -2,6 +2,9 @@
 
 A full-stack auto workshop management portal designed for auto repair centers, service bays, and garage operations. PitPerks streamlines booking intake, technician dispatch, work order state tracking, inventory and parts management, customer directories, estimates, invoices, and business performance metrics.
 
+- **Product Blueprint & HCI Review**: [`docs/product/pitperks-product-design-review.md`](docs/product/pitperks-product-design-review.md)
+- **Launch Readiness & Backlog Roadmap**: [Issue #25](https://github.com/aim1sh/workshop-management-portal/issues/25)
+
 ---
 
 ## 🛠️ Tech Stack & Architecture
@@ -65,7 +68,9 @@ Workshop Management Portal/
 │   ├── package.json                # Backend scripts and dependencies
 │   └── API_REQUIREMENTS.md         # Detailed endpoint and data contract specification
 ├── docs/
-│   └── backend-audit.md            # Audit notes on architecture and data contracts
+│   ├── backend-audit.md            # Audit notes on architecture and data contracts
+│   └── product/
+│       └── pitperks-product-design-review.md # Product blueprint, HCI review, wireframes & backlog
 ├── CONTRIBUTING.md                 # Team workflow, branching rules, and PR guide
 ├── .gitignore                      # Git exclusion rules for dependencies, env, and build artifacts
 ├── .env.example                    # Root pointer to frontend and backend env configurations
