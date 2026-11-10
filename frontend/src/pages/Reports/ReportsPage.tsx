@@ -33,7 +33,7 @@ export function ReportsPage({ jobs, invoices }: ReportsProps) {
         <div className="card empty">
           <ChartNoAxesCombined size={32} />
           <h2>No report data for September</h2>
-          <p>Select October to explore the illustrative dataset.</p>
+          <p>No financial records exist for this period.</p>
         </div>
       ) : (
         <>
@@ -42,7 +42,7 @@ export function ReportsPage({ jobs, invoices }: ReportsProps) {
               [
                 "Collected payments",
                 money(finance.collected),
-                "Confirmed illustrative payment events",
+                "Confirmed recorded payments",
               ],
               [
                 "Issued invoice value",
@@ -58,7 +58,7 @@ export function ReportsPage({ jobs, invoices }: ReportsProps) {
               <div className="card report-metric" key={m[0]}>
                 <p>{m[0]}</p>
                 <h2>{m[1]}</h2>
-                <small>{m[2]} · Demo</small>
+                <small>{m[2]}</small>
               </div>
             ))}
           </div>

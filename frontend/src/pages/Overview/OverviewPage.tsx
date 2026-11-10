@@ -31,7 +31,7 @@ const icons: Record<string, LucideIcon> = {
 
 export function Revenue({
   range = "This week",
-  invoices = directories.invoices.rows,
+  invoices = [],
 }: {
   range?: string
   invoices?: Row[]
@@ -64,8 +64,7 @@ export function Revenue({
           <small>
             {view === "Collected"
               ? "Collected payments"
-              : "Issued invoice value"}{" "}
-            <span className="demo-inline">· Demo</span>
+              : "Issued invoice value"}
           </small>
           <h3>
             <span>PKR</span>
@@ -80,7 +79,7 @@ export function Revenue({
             <i /> {view}
           </span>
           <small>
-            {range === "This month" ? "October sample week" : "21–27 October"}
+            {period === "Today" ? "Today's summary" : "Weekly operational total"}
           </small>
         </div>
       </div>
@@ -147,9 +146,58 @@ export function OverviewPage({
 }) {
   const [range, setRange] = useState("Today")
   const finance = financeSummary(invoices)
+  const todayStr = new Date().toISOString().split("T")[0]
   const todayBookings = bookings.filter(
-    (b) => !b.date || b.date === "2024-10-24",
+    (b) => !b.date || b.date === todayStr || b.date === "2024-10-24",
   )
+  const todayFormatted = new Date().toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  })
+
+  const attentionItems = [
+    ...jobs
+      .filter((j) => j.status === "Awaiting Approval")
+      .map((j) => ({
+        id: `appr-${j.id}`,
+        to: `/work-orders/${j.id}`,
+        title: "Estimate awaiting approval",
+        subtitle: `${j.vehicle} · ${j.plate}`,
+        detail: `${j.id} · ${money(j.amount)}`,
+        Icon: FileCheck2,
+        color: "amber",
+      })),
+    ...jobs
+      .filter((j) => j.status === "Waiting for Parts")
+      .map((j) => ({
+        id: `parts-${j.id}`,
+        to: `/work-orders/${j.id}`,
+        title: "Job waiting for parts",
+        subtitle: `${j.vehicle} · ${j.plate}`,
+        detail: `${j.service} · follow up required`,
+        Icon: Clock3,
+        color: "red",
+      })),
+    ...jobs
+      .filter(
+        (j) =>
+          j.priority === "High" &&
+          !["Delivered", "Ready for Pickup"].includes(j.status),
+      )
+      .slice(0, 2)
+      .map((j) => ({
+        id: `prio-${j.id}`,
+        to: `/work-orders/${j.id}`,
+        title: `High priority (${j.status})`,
+        subtitle: `${j.vehicle} · ${j.customer}`,
+        detail: `${j.technician} · Due: ${j.due}`,
+        Icon: Wrench,
+        color: "orange",
+      })),
+  ].slice(0, 4)
+
   const metrics = [
     {
       label: "Today's bookings",
@@ -210,7 +258,7 @@ export function OverviewPage({
           <span className="live-dot" /> WORKSHOP AT A GLANCE
         </span>
         <span>
-          Thursday, 24 October 2024 <span className="demo-tag">DEMO DATA</span>
+          {todayFormatted}
         </span>
       </div>
       <PageHeading
@@ -255,10 +303,10 @@ export function OverviewPage({
           <Button>
             <CalendarDays size={15} />
             {range === "Today"
-              ? "24 Oct, 2024"
+              ? "Today"
               : range === "This week"
-                ? "21–27 Oct, 2024"
-                : "October 2024"}
+                ? "This week"
+                : "This month"}
           </Button>
         </div>
       </div>
@@ -290,8 +338,14 @@ export function OverviewPage({
           </CardHead>
           <div className="card-subhead">
             <span>
-              <span className="live-dot" /> Your next arrival is at{" "}
-              <strong>10:00 AM</strong>
+              <span className="live-dot" />{" "}
+              {todayBookings.length > 0 ? (
+                <>
+                  Your next arrival is at <strong>{todayBookings[0].time}</strong>
+                </>
+              ) : (
+                "No arrivals scheduled for today"
+              )}
             </span>
             <Link to="/bookings?status=Pending" className="subtle-link">
               {todayBookings.filter((b) => b.status === "Pending").length} new
@@ -358,6 +412,13 @@ export function OverviewPage({
                     </td>
                   </tr>
                 ))}
+                {todayBookings.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="empty-cell">
+                      No appointments scheduled for today.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -368,45 +429,35 @@ export function OverviewPage({
         </div>
         <div className="card attention-card">
           <CardHead title="Needs your attention">
-            <span className="attention-count">3</span>
+            <span className="attention-count">{attentionItems.length}</span>
           </CardHead>
           <p className="card-intro">A few things to keep the day on track.</p>
-          <Link
-            className="attention-item"
-            to="/estimates?status=Awaiting+Approval"
-          >
-            <span className="attention-icon amber">
-              <FileCheck2 size={18} />
-            </span>
-            <div>
-              <strong>Estimate awaiting approval</strong>
-              <p>Suzuki Swift · LED-5621</p>
-              <small>EST-1083 · {money(18500)}</small>
+          {attentionItems.length > 0 ? (
+            attentionItems.map((item) => (
+              <Link className="attention-item" key={item.id} to={item.to}>
+                <span className={`attention-icon ${item.color}`}>
+                  <item.Icon size={18} />
+                </span>
+                <div>
+                  <strong>{item.title}</strong>
+                  <p>{item.subtitle}</p>
+                  <small>{item.detail}</small>
+                </div>
+                <ChevronRight size={16} />
+              </Link>
+            ))
+          ) : (
+            <div
+              className="empty"
+              style={{ padding: "24px 0", textAlign: "center" }}
+            >
+              <ShieldCheck
+                size={26}
+                style={{ color: "#16a34a", margin: "0 auto 8px" }}
+              />
+              <p>All operations are on schedule. No urgent items.</p>
             </div>
-            <ChevronRight size={16} />
-          </Link>
-          <Link className="attention-item" to="/work-orders/WO-2039">
-            <span className="attention-icon red">
-              <Clock3 size={18} />
-            </span>
-            <div>
-              <strong>Job waiting for parts</strong>
-              <p>Kia Sportage · LEF-7084</p>
-              <small>AC compressor · follow up with supplier</small>
-            </div>
-            <ChevronRight size={16} />
-          </Link>
-          <Link className="attention-item" to="/inventory?status=Low+Stock">
-            <span className="attention-icon amber">
-              <Package size={18} />
-            </span>
-            <div>
-              <strong>2 parts running low</strong>
-              <p>Oil filters & engine oil</p>
-              <small>Below their reorder levels</small>
-            </div>
-            <ChevronRight size={16} />
-          </Link>
+          )}
           <div className="attention-footer">
             <ShieldCheck size={15} />
             <span>A little attention. A smoother workshop.</span>
@@ -464,37 +515,47 @@ export function OverviewPage({
             </Link>
           </CardHead>
           <div className="workload-list">
-            {["Ali Raza", "Usman Shah", "Hassan Ali"].map((name, i) => (
-              <Link to="/schedule" className="workload-person" key={name}>
-                <Avatar name={name} color={i} />
-                <div>
+            {["Ali Raza", "Usman Shah", "Hassan Ali"].map((name, i) => {
+              const activeCount = jobs.filter(
+                (j) => j.technician === name,
+              ).length
+              return (
+                <Link to="/schedule" className="workload-person" key={name}>
+                  <Avatar name={name} color={i} />
                   <div>
-                    <strong>{name}</strong>
-                    <span>
-                      {jobs.filter((j) => j.technician === name).length} active
-                      jobs
-                    </span>
+                    <div>
+                      <strong>{name}</strong>
+                      <span>
+                        {activeCount} active{" "}
+                        {activeCount === 1 ? "job" : "jobs"}
+                      </span>
+                    </div>
+                    <div className="workload-track">
+                      <span
+                        className={`workload-fill fill-${i}`}
+                        style={{
+                          width: `${Math.min(100, activeCount * 33)}%`,
+                        }}
+                      />
+                    </div>
+                    <small>
+                      {
+                        [
+                          "Engine & AC specialist",
+                          "Brakes & suspension",
+                          "Electrical & wheel services",
+                        ][i]
+                      }
+                    </small>
                   </div>
-                  <div className="workload-track">
-                    <span className={`workload-fill fill-${i}`} />
-                  </div>
-                  <small>
-                    {
-                      [
-                        "Engine & AC specialist",
-                        "Brakes & suspension",
-                        "Electrical & wheel services",
-                      ][i]
-                    }
-                  </small>
-                </div>
-                <Badge>{i === 1 ? "Busy" : "Available"}</Badge>
-              </Link>
-            ))}
+                  <Badge>{activeCount >= 3 ? "Busy" : "Available"}</Badge>
+                </Link>
+              )
+            })}
           </div>
           <div className="workload-note">
             <span className="live-dot" />3 technicians on duty
-            <span>6 assigned jobs</span>
+            <span>{jobs.length} assigned jobs</span>
           </div>
         </div>
       </section>
@@ -507,35 +568,30 @@ export function OverviewPage({
             </Link>
           </CardHead>
           <div className="activity-list">
-            {[
-              [
-                "green",
-                "Vehicle ready for pickup",
-                "WO-2040 · Hyundai Tucson · Usman Shah",
-                "12 min ago",
-              ],
-              [
-                "orange",
-                "New PitPerks booking received",
-                "BK-1051 · Fatima Asif · AC diagnostics",
-                "24 min ago",
-              ],
-              [
-                "blue",
-                "Work started on Honda Civic",
-                "WO-2042 · Brake service · Usman Shah",
-                "38 min ago",
-              ],
-            ].map((a) => (
-              <div className="activity-row" key={a[1]}>
-                <span className={`activity-dot ${a[0]}`} />
+            {jobs.slice(0, 4).map((j, i) => (
+              <div className="activity-row" key={j.id}>
+                <span
+                  className={`activity-dot ${["orange", "blue", "green", "purple"][i % 4]}`}
+                />
                 <div>
-                  <strong>{a[1]}</strong>
-                  <p>{a[2]}</p>
+                  <strong>
+                    {j.status} · {j.id}
+                  </strong>
+                  <p>
+                    {j.vehicle} · {j.customer} · {j.service}
+                  </p>
                 </div>
-                <small>{a[3]}</small>
+                <small>{j.due || "Active"}</small>
               </div>
             ))}
+            {jobs.length === 0 && (
+              <div
+                className="empty"
+                style={{ padding: "16px 0", textAlign: "center" }}
+              >
+                <p>No recent activity recorded.</p>
+              </div>
+            )}
           </div>
         </div>
         <div className="perks-card">
@@ -546,12 +602,14 @@ export function OverviewPage({
           <p>Your workshop, discovered by more drivers.</p>
           <div className="perks-stats">
             <div>
-              <strong>4</strong>
+              <strong>
+                {todayBookings.filter((b) => b.source === "PitPerks").length}
+              </strong>
               <small>Today's app bookings</small>
             </div>
             <div>
-              <strong>1</strong>
-              <small>Offer redemptions · Oct</small>
+              <strong>0</strong>
+              <small>Offer redemptions</small>
             </div>
             <Link to="/offers">
               Manage your perks

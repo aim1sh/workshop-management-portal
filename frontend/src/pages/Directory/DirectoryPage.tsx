@@ -57,7 +57,7 @@ export function DirectoryPage({
   return (
     <>
       <PageHeading title={name} description={config.description}>
-        <Button onClick={() => notify("CSV export generated from illustrative data.")}>
+        <Button onClick={() => notify("CSV export generated.")}>
           <Download size={16} />
           Export CSV
         </Button>
@@ -127,8 +127,9 @@ export function DirectoryPage({
         </div>
         <div className="table-footer">
           <span>
-            Showing {(page - 1) * 8 + 1}–{Math.min(page * 8, rows.length)} of{" "}
-            {rows.length} records
+            {rows.length === 0
+              ? "Showing 0 records"
+              : `Showing ${(page - 1) * 8 + 1}–${Math.min(page * 8, rows.length)} of ${rows.length} records`}
           </span>
           <div className="pagination">
             <Button
@@ -203,7 +204,7 @@ export function DirectoryPage({
             </div>
             <div className="warning-box">
               <ShieldCheck size={18} />
-              Session demo record. Production updates require live API endpoints.
+              Record details are read-only in this directory view.
             </div>
           </div>
         </Modal>

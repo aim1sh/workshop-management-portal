@@ -9,7 +9,7 @@ test("dashboard renders and every navigation route resolves", async ({
   await expect(
     page.getByRole("heading", { name: "Good morning, Hassan" }),
   ).toBeVisible()
-  await expect(page.getByText("DEMO DATA", { exact: true })).toBeVisible()
+  await expect(page.getByText("WORKSHOP AT A GLANCE", { exact: true })).toBeVisible()
   const links = await page
     .locator(".sidebar nav a")
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("href")!))

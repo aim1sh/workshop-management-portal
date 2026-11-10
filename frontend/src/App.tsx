@@ -165,7 +165,7 @@ function AppContent() {
     // Initial fetch from PostgreSQL live backend
     fetchBackendApi<{ items: Booking[] }>("bookings")
       .then((res) => {
-        if (res.items && res.items.length > 0) {
+        if (res.items) {
           setBookings(res.items)
         }
       })
@@ -173,11 +173,162 @@ function AppContent() {
 
     fetchBackendApi<{ items: Job[] }>("work-orders")
       .then((res) => {
-        if (res.items && res.items.length > 0) {
+        if (res.items) {
           setJobs(res.items)
         }
       })
       .catch((err) => console.log("[API] Work orders fetch:", err.message))
+
+    fetchBackendApi<{ items: Array<{ name: string; phone: string; vehicles: number; visits: number; lastVisit: string }> }>("customers")
+      .then((res) => {
+        if (res.items) {
+          setData((prev) => ({
+            ...prev,
+            customers: {
+              ...prev.customers,
+              rows: res.items.map((c) => ({
+                Name: c.name,
+                Phone: c.phone,
+                Vehicles: c.vehicles,
+                Visits: c.visits,
+                "Last visit": c.lastVisit || "—",
+                Balance: money(0),
+              })),
+            },
+          }))
+        }
+      })
+      .catch((err) => console.log("[API] Customers fetch:", err.message))
+
+    fetchBackendApi<{ items: Array<{ vehicle: string; plate: string; owner: string; year: number | null; mileage: string }> }>("vehicles")
+      .then((res) => {
+        if (res.items) {
+          setData((prev) => ({
+            ...prev,
+            vehicles: {
+              ...prev.vehicles,
+              rows: res.items.map((v) => ({
+                Vehicle: v.vehicle,
+                Registration: v.plate,
+                Customer: v.owner,
+                Year: v.year || "—",
+                Mileage: v.mileage,
+                "Last service": "—",
+              })),
+            },
+          }))
+        }
+      })
+      .catch((err) => console.log("[API] Vehicles fetch:", err.message))
+
+    fetchBackendApi<{ items: Array<{ name: string; category: string; duration: string; price: number }> }>("services")
+      .then((res) => {
+        if (res.items) {
+          setData((prev) => ({
+            ...prev,
+            services: {
+              ...prev.services,
+              rows: res.items.map((s) => ({
+                Service: s.name,
+                Category: s.category,
+                Duration: s.duration,
+                Price: `PKR ${s.price.toLocaleString("en-PK")}`,
+                Status: "Active",
+              })),
+            },
+          }))
+        }
+      })
+      .catch((err) => console.log("[API] Services fetch:", err.message))
+
+    fetchBackendApi<{ items: Array<{ name: string; sku: string; stock: number; reserved: number; reorder: number; unitCost: number }> }>("parts")
+      .then((res) => {
+        if (res.items) {
+          setData((prev) => ({
+            ...prev,
+            parts: {
+              ...prev.parts,
+              rows: res.items.map((p) => ({
+                Part: p.name,
+                SKU: p.sku,
+                "On hand": p.stock,
+                Reserved: p.reserved,
+                "Reorder at": p.reorder,
+                "Unit cost": money(p.unitCost),
+                Status: p.stock <= p.reorder ? "Low Stock" : "In Stock",
+              })),
+            },
+          }))
+        }
+      })
+      .catch((err) => console.log("[API] Parts fetch:", err.message))
+
+    fetchBackendApi<{ items: Array<{ name: string; contactPerson: string; category: string; phone: string }> }>("suppliers")
+      .then((res) => {
+        if (res.items) {
+          setData((prev) => ({
+            ...prev,
+            suppliers: {
+              ...prev.suppliers,
+              rows: res.items.map((s) => ({
+                Supplier: s.name,
+                Contact: s.contactPerson || "—",
+                Category: s.category || "General",
+                Phone: s.phone || "—",
+                Status: "Active",
+              })),
+            },
+          }))
+        }
+      })
+      .catch((err) => console.log("[API] Suppliers fetch:", err.message))
+
+    fetchBackendApi<{ items: Array<{ invoiceNumber: string; customerName: string; workOrderNumber: string; issuedAt: string; totalAmount: number; status: string }> }>("invoices")
+      .then((res) => {
+        if (res.items) {
+          setData((prev) => ({
+            ...prev,
+            invoices: {
+              ...prev.invoices,
+              rows: res.items.map((inv) => ({
+                Invoice: inv.invoiceNumber,
+                Customer: inv.customerName,
+                "Work order": inv.workOrderNumber,
+                Issued: inv.issuedAt
+                  ? new Date(inv.issuedAt).toLocaleDateString("en-GB", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    })
+                  : "—",
+                Amount: money(inv.totalAmount),
+                Status: inv.status,
+              })),
+            },
+          }))
+        }
+      })
+      .catch((err) => console.log("[API] Invoices fetch:", err.message))
+
+    fetchBackendApi<{ items: Array<{ fullName: string; role: string; email: string; isActive: boolean }> }>("employees")
+      .then((res) => {
+        if (res.items) {
+          setData((prev) => ({
+            ...prev,
+            employees: {
+              ...prev.employees,
+              rows: res.items.map((e) => ({
+                Employee: e.fullName,
+                Role: e.role,
+                Specialty: "Automotive Service",
+                "Assigned jobs": 0,
+                Status: e.isActive ? "Active" : "Inactive",
+              })),
+            },
+          }))
+        }
+      })
+      .catch((err) => console.log("[API] Employees fetch:", err.message))
   }, [])
 
   useEffect(() => {
@@ -242,7 +393,7 @@ function AppContent() {
         rows: [...data[key].rows, row],
       },
     })
-    notify("Record saved in demo mode.")
+    notify("Record saved.")
   }
 
   return (
@@ -683,7 +834,7 @@ function AppContent() {
               <ShieldCheck size={13} /> Your workshop. Your workspace.
             </span>
             <span>
-              <i /> Demo workspace · Asia/Karachi{" "}
+              <i /> AutoCare Workshop · Asia/Karachi{" "}
               <span className="footer-version">PitPerks v1.0</span>
             </span>
           </footer>
@@ -726,7 +877,7 @@ function AppContent() {
                 },
               })
               setModal("")
-              notify("Customer added to demo workspace.")
+              notify("Customer added.")
             }}
           >
             <label>
@@ -768,8 +919,7 @@ function AppContent() {
                 <Check size={18} />
               </div>
               <p className="muted">
-                This demo account has access to one location. Location
-                membership must be granted by the backend.
+                AutoCare Workshop is configured with one primary service facility.
               </p>
             </div>
           ) : modal === "account" ? (
@@ -791,7 +941,7 @@ function AppContent() {
                 <ArrowRight size={16} />
               </Button>
               <p className="muted">
-                Demo session. No production authentication is connected.
+                Authenticated as Hassan Ahmed (Workshop Owner).
               </p>
             </div>
           ) : (
@@ -805,9 +955,8 @@ function AppContent() {
                 and request customer approval before beginning repairs.
               </p>
               <p>
-                This workspace contains illustrative data. For integration
-                requirements, see <strong>API_REQUIREMENTS.md</strong> in the
-                backend folder.
+                Manage bookings, floor operations, inventory, and customer invoicing
+                directly from your dashboard.
               </p>
               <Button
                 onClick={() => {

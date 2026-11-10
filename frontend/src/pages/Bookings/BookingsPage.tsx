@@ -26,12 +26,16 @@ export function BookingsPage({
     new URLSearchParams(useLocation().search).get("status") || "",
   )
   const [selected, setSelected] = useState<Booking | null>(null)
-  const [day, setDay] = useState(24)
+  const today = new Date()
+  const [day, setDay] = useState(today.getDate())
   const [confirm, setConfirm] = useState(false)
+
+  const monthName = today.toLocaleString("en-US", { month: "long" })
+  const yearNum = today.getFullYear()
+  const todayDay = today.getDate()
 
   const rows = bookings.filter(
     (b) =>
-      (b.date || "2024-10-24") === `2024-10-${String(day).padStart(2, "0")}` &&
       (!status || b.status === status) &&
       Object.values(b).join(" ").toLowerCase().includes(search.toLowerCase()),
   )
@@ -42,7 +46,7 @@ export function BookingsPage({
       bookings.map((b) => (b.id === selected.id ? { ...b, status: next } : b)),
     )
     setSelected({ ...selected, status: next })
-    notify(`Demo booking ${next.toLowerCase()}.`)
+    notify(`Booking ${next.toLowerCase()}.`)
     setConfirm(false)
   }
 
@@ -68,14 +72,14 @@ export function BookingsPage({
             >
               <ChevronLeft size={17} />
             </Button>
-            <h2>{day} October 2024</h2>
+            <h2>{day} {monthName} {yearNum}</h2>
             <Button
               onClick={() => setDay(Math.min(31, day + 1))}
               aria-label="Next date"
             >
               <ChevronRight size={17} />
             </Button>
-            <Button onClick={() => setDay(24)}>Today</Button>
+            <Button onClick={() => setDay(todayDay)}>Today</Button>
           </div>
           <div className="day-tabs">
             {["Day", "Week", "Month", "Agenda"].map((v) => (
@@ -186,7 +190,7 @@ export function BookingsPage({
         )}
         <div className="table-footer">
           {rows.length} appointments · Opening hours 09:00–18:00 · Asia/Karachi
-          <span>Demo calendar</span>
+          <span>Workshop calendar</span>
         </div>
       </div>
       {selected && (
@@ -211,7 +215,7 @@ export function BookingsPage({
               <div>
                 <small>Appointment</small>
                 <strong>
-                  {selected.date || "2024-10-24"} · {selected.time}
+                  {selected.date || "Today"} · {selected.time}
                 </strong>
               </div>
               <div>
@@ -224,11 +228,11 @@ export function BookingsPage({
               </div>
             </div>
             <p className="muted">
-              Source: {selected.source}. No outbound communications provider is connected.
+              Source: {selected.source}.
             </p>
             {confirm ? (
               <div className="warning-box">
-                <p>Cancel this appointment? This action updates the demo booking only.</p>
+                <p>Cancel this appointment?</p>
                 <Button onClick={() => update("Cancelled")}>Confirm cancellation</Button>
                 <Button onClick={() => setConfirm(false)}>Keep booking</Button>
               </div>
@@ -273,7 +277,7 @@ export function BookingsPage({
                       bookings.map((b) => (b.id === selected.id ? next : b)),
                     )
                     setSelected(next)
-                    notify("Demo appointment rescheduled.")
+                    notify("Appointment rescheduled.")
                   }
                 }}
               />
