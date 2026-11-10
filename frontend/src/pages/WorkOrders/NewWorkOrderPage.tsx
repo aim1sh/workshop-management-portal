@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react"
 import { Link, useNavigate } from "react-router-dom"
-import { ArrowLeft, Car, Gauge, Wrench, UserCheck } from "lucide-react"
-import { Button, PageHeading } from "../../components/ui"
+import { ArrowLeft, Car, Wrench, UserCheck } from "lucide-react"
+import { Button, PageHeading, AppSelect } from "../../components/ui"
 import { type Booking, type Job } from "../../data"
 import { fetchBackendApi } from "../../api/client"
 
@@ -52,6 +52,33 @@ export function NewWorkOrderPage({
     services && services.length > 0
       ? services.map((s) => s.Service).filter(Boolean)
       : defaultServices
+
+  const serviceSelectOptions = serviceOptions.map((s) => ({ value: s, label: s }))
+
+  const technicianSelectOptions = [
+    { value: "Ali Raza", label: "Ali Raza · Senior Diagnostics" },
+    { value: "Usman Shah", label: "Usman Shah · Brakes & Suspension" },
+    { value: "Hassan Ali", label: "Hassan Ali · Periodic Maintenance" },
+  ]
+
+  const fuelSelectOptions = [
+    { value: "Reserve", label: "Reserve / Low" },
+    { value: "1/4", label: "1/4 Tank" },
+    { value: "1/2", label: "1/2 Tank" },
+    { value: "3/4", label: "3/4 Tank" },
+    { value: "Full", label: "Full Tank" },
+  ]
+
+  const prioritySelectOptions = [
+    { value: "Normal", label: "Normal" },
+    { value: "High", label: "High" },
+    { value: "Urgent", label: "Urgent (Express Bay)" },
+  ]
+
+  const bookingSelectOptions = bookings.map((b) => ({
+    value: b.id,
+    label: `${b.id} · ${b.customer} · ${b.vehicle} (${b.plate}) · ${b.service}`,
+  }))
 
   // When a booking is selected, auto-populate details
   const handleBookingSelect = (bId: string) => {
@@ -138,6 +165,20 @@ export function NewWorkOrderPage({
     }
   }
 
+  const selectedBookingOption =
+    bookingSelectOptions.find((o) => o.value === selectedBookingId) || null
+  const selectedFuelOption =
+    fuelSelectOptions.find((o) => o.value === fuelLevel) || fuelSelectOptions[2]
+  const selectedServiceOption =
+    serviceSelectOptions.find((o) => o.value === (service || serviceOptions[0])) ||
+    serviceSelectOptions[0]
+  const selectedTechnicianOption =
+    technicianSelectOptions.find((o) => o.value === technician) ||
+    technicianSelectOptions[0]
+  const selectedPriorityOption =
+    prioritySelectOptions.find((o) => o.value === priority) ||
+    prioritySelectOptions[0]
+
   return (
     <div style={{ maxWidth: 880, margin: "0 auto", paddingBottom: 40 }}>
       <PageHeading
@@ -210,23 +251,28 @@ export function NewWorkOrderPage({
                 padding: "16px",
               }}
             >
-              <label htmlFor="wo-booking-select" style={{ color: "#7c2d12" }}>
-                <strong>Customer / booking</strong>
-                <select
-                  id="wo-booking-select"
-                  name="booking"
-                  value={selectedBookingId}
-                  onChange={(e) => handleBookingSelect(e.target.value)}
-                  required={sourceType === "booking"}
-                >
-                  <option value="">-- Select an active booking to check in --</option>
-                  {bookings.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.id} · {b.customer} · {b.vehicle} ({b.plate}) · {b.service}
-                    </option>
-                  ))}
-                </select>
+              <label
+                htmlFor="wo-booking-select"
+                style={{
+                  display: "block",
+                  marginBottom: 8,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  color: "#7c2d12",
+                }}
+              >
+                Customer / scheduled booking
               </label>
+              <AppSelect
+                inputId="wo-booking-select"
+                name="booking"
+                value={selectedBookingOption}
+                onChange={(opt: any) => handleBookingSelect(opt?.value || "")}
+                options={bookingSelectOptions}
+                placeholder="Search by ID, customer name, vehicle, or plate..."
+                isSearchable
+                isClearable
+              />
               <small style={{ color: "#9a3412", marginTop: 6, display: "block" }}>
                 Selecting a booking will automatically pre-fill customer, vehicle, and technician details below.
               </small>
@@ -310,21 +356,28 @@ export function NewWorkOrderPage({
                   onChange={(e) => setOdometer(e.target.value)}
                 />
               </label>
-              <label htmlFor="wo-fuel">
-                Fuel level
-                <select
-                  id="wo-fuel"
-                  name="fuel"
-                  value={fuelLevel}
-                  onChange={(e) => setFuelLevel(e.target.value)}
+              <div>
+                <label
+                  htmlFor="wo-fuel"
+                  style={{
+                    display: "block",
+                    marginBottom: 8,
+                    fontSize: 11,
+                    color: "#7c899a",
+                    lineHeight: 1.6,
+                  }}
                 >
-                  <option value="Reserve">Reserve / Low</option>
-                  <option value="1/4">1/4 Tank</option>
-                  <option value="1/2">1/2 Tank</option>
-                  <option value="3/4">3/4 Tank</option>
-                  <option value="Full">Full Tank</option>
-                </select>
-              </label>
+                  Fuel level
+                </label>
+                <AppSelect
+                  inputId="wo-fuel"
+                  name="fuel"
+                  value={selectedFuelOption}
+                  onChange={(opt: any) => setFuelLevel(opt?.value || "1/2")}
+                  options={fuelSelectOptions}
+                  isSearchable={false}
+                />
+              </div>
             </div>
             <div style={{ marginTop: 14 }}>
               <label htmlFor="wo-complaint">
@@ -347,49 +400,74 @@ export function NewWorkOrderPage({
               Service & Workshop Dispatch
             </h3>
             <div className="form-grid">
-              <label htmlFor="wo-service">
-                Primary service <span aria-hidden="true" style={{ color: "var(--brand)" }}>*</span>
-                <select
-                  id="wo-service"
+              <div>
+                <label
+                  htmlFor="wo-service"
+                  style={{
+                    display: "block",
+                    marginBottom: 8,
+                    fontSize: 11,
+                    color: "#7c899a",
+                    lineHeight: 1.6,
+                  }}
+                >
+                  Primary service <span aria-hidden="true" style={{ color: "var(--brand)" }}>*</span>
+                </label>
+                <AppSelect
+                  inputId="wo-service"
                   name="service"
-                  value={service || serviceOptions[0]}
-                  onChange={(e) => setService(e.target.value)}
+                  value={selectedServiceOption}
+                  onChange={(opt: any) => setService(opt?.value || serviceOptions[0])}
+                  options={serviceSelectOptions}
+                  placeholder="Select primary service..."
+                  isSearchable
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="wo-technician"
+                  style={{
+                    display: "block",
+                    marginBottom: 8,
+                    fontSize: 11,
+                    color: "#7c899a",
+                    lineHeight: 1.6,
+                  }}
                 >
-                  {serviceOptions.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label htmlFor="wo-technician">
-                Assigned technician <span aria-hidden="true" style={{ color: "var(--brand)" }}>*</span>
-                <select
-                  id="wo-technician"
+                  Assigned technician <span aria-hidden="true" style={{ color: "var(--brand)" }}>*</span>
+                </label>
+                <AppSelect
+                  inputId="wo-technician"
                   name="technician"
-                  value={technician}
-                  onChange={(e) => setTechnician(e.target.value)}
+                  value={selectedTechnicianOption}
+                  onChange={(opt: any) => setTechnician(opt?.value || "Ali Raza")}
+                  options={technicianSelectOptions}
+                  placeholder="Select technician..."
+                  isSearchable
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="wo-priority"
+                  style={{
+                    display: "block",
+                    marginBottom: 8,
+                    fontSize: 11,
+                    color: "#7c899a",
+                    lineHeight: 1.6,
+                  }}
                 >
-                  {["Ali Raza", "Usman Shah", "Hassan Ali"].map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label htmlFor="wo-priority">
-                Priority
-                <select
-                  id="wo-priority"
+                  Priority
+                </label>
+                <AppSelect
+                  inputId="wo-priority"
                   name="priority"
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value)}
-                >
-                  <option value="Normal">Normal</option>
-                  <option value="High">High</option>
-                  <option value="Urgent">Urgent (Express Bay)</option>
-                </select>
-              </label>
+                  value={selectedPriorityOption}
+                  onChange={(opt: any) => setPriority(opt?.value || "Normal")}
+                  options={prioritySelectOptions}
+                  isSearchable={false}
+                />
+              </div>
               <label htmlFor="wo-due">
                 Promised completion time
                 <input
@@ -436,4 +514,3 @@ export function NewWorkOrderPage({
     </div>
   )
 }
-

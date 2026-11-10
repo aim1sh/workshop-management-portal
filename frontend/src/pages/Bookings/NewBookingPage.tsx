@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { ArrowLeft, CalendarDays, AlertCircle } from "lucide-react"
-import { Button, PageHeading } from "../../components/ui"
+import { Button, PageHeading, AppSelect } from "../../components/ui"
 import { bookingConflict } from "../../domain"
 import { type Booking } from "../../data"
 import { fetchBackendApi } from "../../api/client"
@@ -37,13 +37,24 @@ export function NewBookingPage({
       ? services.map((s) => s.Service).filter(Boolean)
       : defaultServices
 
+  const serviceSelectOptions = serviceOptions.map((s) => ({ value: s, label: s }))
+  const [service, setService] = useState(serviceOptions[0])
+
+  const technicianSelectOptions = [
+    { value: "Ali Raza", label: "Ali Raza · Senior Diagnostics" },
+    { value: "Usman Shah", label: "Usman Shah · Brakes & Suspension" },
+    { value: "Hassan Ali", label: "Hassan Ali · Periodic Maintenance" },
+  ]
+  const [technician, setTechnician] = useState("Ali Raza")
+
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     setConflictError("")
     const f = new FormData(e.currentTarget)
     const time = String(f.get("time"))
-    const tech = String(f.get("technician"))
     const date = String(f.get("date"))
+    const tech = technician || String(f.get("technician") || "Ali Raza")
+    const serv = service || String(f.get("service") || serviceOptions[0])
 
     if (
       bookingConflict(bookings, {
@@ -65,7 +76,7 @@ export function NewBookingPage({
       phone: String(f.get("phone") || "").trim(),
       vehicle: String(f.get("vehicle") || "").trim(),
       plate: String(f.get("plate") || "").trim().toUpperCase(),
-      service: String(f.get("service") || serviceOptions[0]),
+      service: serv,
       time,
       date,
       technician: tech,
@@ -102,6 +113,11 @@ export function NewBookingPage({
       setIsSubmitting(false)
     }
   }
+
+  const selectedServiceOption =
+    serviceSelectOptions.find((o) => o.value === service) || serviceSelectOptions[0]
+  const selectedTechnicianOption =
+    technicianSelectOptions.find((o) => o.value === technician) || technicianSelectOptions[0]
 
   return (
     <div style={{ maxWidth: 880, margin: "0 auto", paddingBottom: 40 }}>
@@ -204,26 +220,52 @@ export function NewBookingPage({
               Service & Assignment
             </h3>
             <div className="form-grid">
-              <label htmlFor="booking-service">
-                Service <span aria-hidden="true" style={{ color: "var(--brand)" }}>*</span>
-                <select id="booking-service" name="service" defaultValue={serviceOptions[0]}>
-                  {serviceOptions.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label htmlFor="booking-technician">
-                Technician <span aria-hidden="true" style={{ color: "var(--brand)" }}>*</span>
-                <select id="booking-technician" name="technician" defaultValue="Ali Raza">
-                  {["Ali Raza", "Usman Shah", "Hassan Ali"].map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div>
+                <label
+                  htmlFor="booking-service"
+                  style={{
+                    display: "block",
+                    marginBottom: 8,
+                    fontSize: 11,
+                    color: "#7c899a",
+                    lineHeight: 1.6,
+                  }}
+                >
+                  Service <span aria-hidden="true" style={{ color: "var(--brand)" }}>*</span>
+                </label>
+                <AppSelect
+                  inputId="booking-service"
+                  name="service"
+                  value={selectedServiceOption}
+                  onChange={(opt: any) => setService(opt?.value || serviceOptions[0])}
+                  options={serviceSelectOptions}
+                  placeholder="Select service..."
+                  isSearchable
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="booking-technician"
+                  style={{
+                    display: "block",
+                    marginBottom: 8,
+                    fontSize: 11,
+                    color: "#7c899a",
+                    lineHeight: 1.6,
+                  }}
+                >
+                  Technician <span aria-hidden="true" style={{ color: "var(--brand)" }}>*</span>
+                </label>
+                <AppSelect
+                  inputId="booking-technician"
+                  name="technician"
+                  value={selectedTechnicianOption}
+                  onChange={(opt: any) => setTechnician(opt?.value || "Ali Raza")}
+                  options={technicianSelectOptions}
+                  placeholder="Select technician..."
+                  isSearchable
+                />
+              </div>
             </div>
           </div>
 
@@ -286,4 +328,3 @@ export function NewBookingPage({
     </div>
   )
 }
-
