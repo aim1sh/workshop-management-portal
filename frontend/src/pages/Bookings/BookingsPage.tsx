@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { useLocation } from "react-router-dom"
+import { Link, useLocation } from "react-router-dom"
 import {
   ChevronLeft,
   ChevronRight,
@@ -52,10 +52,12 @@ export function BookingsPage({
         title="Bookings"
         description="A well-planned day starts with a clear schedule."
       >
-        <Button variant="primary" onClick={() => open("booking")}>
-          <Plus size={17} />
-          New Booking
-        </Button>
+        <Link to="/bookings/new">
+          <Button variant="primary">
+            <Plus size={17} />
+            New Booking
+          </Button>
+        </Link>
       </PageHeading>
       <div className="card">
         <div className="calendar-toolbar">

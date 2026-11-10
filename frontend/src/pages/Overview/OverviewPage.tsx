@@ -217,14 +217,18 @@ export function OverviewPage({
         title="Good morning, Hassan"
         description="Here's what's happening at AutoCare Workshop today."
       >
-        <Button onClick={() => open("work-order")}>
-          <Plus size={16} />
-          New Work Order
-        </Button>
-        <Button variant="primary" onClick={() => open("booking")}>
-          <Plus size={17} />
-          New Booking
-        </Button>
+        <Link to="/work-orders/new">
+          <Button>
+            <Plus size={16} />
+            New Work Order
+          </Button>
+        </Link>
+        <Link to="/bookings/new">
+          <Button variant="primary">
+            <Plus size={17} />
+            New Booking
+          </Button>
+        </Link>
       </PageHeading>
       <div className="dashboard-toolbar">
         <div className="day-tabs">

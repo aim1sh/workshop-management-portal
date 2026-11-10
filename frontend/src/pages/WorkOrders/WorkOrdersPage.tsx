@@ -37,10 +37,12 @@ export function WorkOrdersPage({
             Workboard
           </Button>
         </Link>
-        <Button variant="primary" onClick={() => open("work-order")}>
-          <Plus size={16} />
-          New Work Order
-        </Button>
+        <Link to="/work-orders/new">
+          <Button variant="primary">
+            <Plus size={16} />
+            New Work Order
+          </Button>
+        </Link>
       </PageHeading>
       <div className="card">
         <FilterBar

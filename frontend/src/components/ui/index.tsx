@@ -5,6 +5,8 @@ import {
   type ReactNode,
 } from "react"
 import { X, Search } from "lucide-react"
+
+export { AppSelect, type SelectOption, customSelectStyles } from "./Select"
 export function Button({
   children,
   variant = "secondary",

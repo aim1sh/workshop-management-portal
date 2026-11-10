@@ -23,10 +23,12 @@ export function WorkboardPage({
         title="Workshop workboard"
         description="Every vehicle. Every stage. One shared view."
       >
-        <Button variant="primary" onClick={() => open("work-order")}>
-          <Plus size={17} />
-          New Work Order
-        </Button>
+        <Link to="/work-orders/new">
+          <Button variant="primary">
+            <Plus size={17} />
+            New Work Order
+          </Button>
+        </Link>
       </PageHeading>
       <FilterBar
         search={search}
