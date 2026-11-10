@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   BrowserRouter,
   Link,
@@ -45,14 +45,15 @@ import {
 // Core Data & UI
 import { initialBookings, initialJobs, directories, money, type Row, type Booking, type Job } from "./data"
 import { Avatar, Button, Modal } from "./components/ui"
-import { bookingConflict } from "./domain"
 import { fetchBackendApi } from "./api/client"
 
 // Organized Page Components
 import { OverviewPage } from "./pages/Overview/OverviewPage"
 import { BookingsPage } from "./pages/Bookings/BookingsPage"
+import { NewBookingPage } from "./pages/Bookings/NewBookingPage"
 import { WorkboardPage } from "./pages/Workboard/WorkboardPage"
 import { WorkOrdersPage } from "./pages/WorkOrders/WorkOrdersPage"
+import { NewWorkOrderPage } from "./pages/WorkOrders/NewWorkOrderPage"
 import { WorkOrderDetailPage } from "./pages/WorkOrders/WorkOrderDetailPage"
 import { CustomersPage } from "./pages/Customers/CustomersPage"
 import { VehiclesPage } from "./pages/Vehicles/VehiclesPage"
@@ -191,12 +192,16 @@ function AppContent() {
   }, [])
 
   const title =
-    allNav.find((n) => n[1] === location.pathname)?.[0] ||
-    (location.pathname.startsWith("/work-orders/")
-      ? "Work Order Details"
-      : location.pathname === "/settings"
-        ? "Settings"
-        : "Activity Center")
+    location.pathname === "/bookings/new"
+      ? "New Booking"
+      : location.pathname === "/work-orders/new"
+        ? "New Work Order"
+        : allNav.find((n) => n[1] === location.pathname)?.[0] ||
+          (location.pathname.startsWith("/work-orders/")
+            ? "Work Order Details"
+            : location.pathname === "/settings"
+              ? "Settings"
+              : "Activity Center")
 
   const notify = (message: string) => {
     setToast(message)
@@ -204,65 +209,6 @@ function AppContent() {
   }
 
   const open = (name: string) => setModal(name)
-
-  const createBooking = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    const f = new FormData(e.currentTarget)
-    const time = String(f.get("time"))
-    const tech = String(f.get("technician"))
-    if (
-      bookingConflict(bookings, {
-        time,
-        technician: tech,
-        date: String(f.get("date")),
-      })
-    ) {
-      notify("Scheduling conflict: choose another technician or time.")
-      return
-    }
-
-    const payload = {
-      customer: String(f.get("customer")),
-      phone: String(f.get("phone")),
-      vehicle: String(f.get("vehicle")),
-      plate: String(f.get("plate")).toUpperCase(),
-      service: String(f.get("service")),
-      time,
-      date: String(f.get("date")),
-      technician: tech,
-    }
-
-    fetchBackendApi<Booking>("bookings", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    })
-      .then((created) => {
-        setBookings((prev) => [...prev, created])
-        setModal("")
-        notify("Booking confirmed and saved to PostgreSQL.")
-      })
-      .catch((_err) => {
-        // Fallback for seamless offline handling
-        setBookings([
-          ...bookings,
-          {
-            id: `BK-${1048 + bookings.length}`,
-            customer: payload.customer,
-            phone: payload.phone,
-            vehicle: payload.vehicle,
-            plate: payload.plate,
-            service: payload.service,
-            time,
-            date: payload.date,
-            technician: tech,
-            status: "Pending",
-            source: "Manual",
-          },
-        ])
-        setModal("")
-        notify("Booking created (offline fallback).")
-      })
-  }
 
   const queryResults =
     search.length > 1
@@ -428,7 +374,21 @@ function AppContent() {
             </button>
             <Link to="/">PitPerks</Link>
             <ChevronRight size={12} />
-            <strong>{title}</strong>
+            {location.pathname === "/bookings/new" ? (
+              <>
+                <Link to="/bookings">Bookings</Link>
+                <ChevronRight size={12} />
+                <strong>New Booking</strong>
+              </>
+            ) : location.pathname === "/work-orders/new" ? (
+              <>
+                <Link to="/work-orders">Work Orders</Link>
+                <ChevronRight size={12} />
+                <strong>New Work Order</strong>
+              </>
+            ) : (
+              <strong>{title}</strong>
+            )}
           </div>
           <div className="topbar-right">
             <div className="global-search">
@@ -519,12 +479,35 @@ function AppContent() {
               }
             />
             <Route
+              path="/bookings/new"
+              element={
+                <NewBookingPage
+                  bookings={bookings}
+                  setBookings={setBookings}
+                  services={data.services.rows}
+                  notify={notify}
+                />
+              }
+            />
+            <Route
               path="/workboard"
               element={<WorkboardPage jobs={jobs} open={open} />}
             />
             <Route
               path="/work-orders"
               element={<WorkOrdersPage jobs={jobs} open={open} />}
+            />
+            <Route
+              path="/work-orders/new"
+              element={
+                <NewWorkOrderPage
+                  jobs={jobs}
+                  setJobs={setJobs}
+                  bookings={bookings}
+                  services={data.services.rows}
+                  notify={notify}
+                />
+              }
             />
             <Route
               path="/work-orders/:id"
@@ -717,169 +700,6 @@ function AppContent() {
             <X size={16} />
           </button>
         </div>
-      )}
-      {modal === "booking" && (
-        <Modal title="New booking" onClose={() => setModal("")}>
-          <form className="form" onSubmit={createBooking}>
-            <p className="muted">
-              Schedule a visit at AutoCare Workshop. New bookings require
-              confirmation.
-            </p>
-            <div className="form-grid">
-              <label>
-                Customer name
-                <input name="customer" required placeholder="Full name" />
-              </label>
-              <label>
-                Phone number
-                <input
-                  name="phone"
-                  required
-                  pattern="[0-9+ ()-]{10,16}"
-                  placeholder="0300 1234567"
-                />
-              </label>
-              <label>
-                Vehicle
-                <input name="vehicle" required placeholder="Toyota Corolla" />
-              </label>
-              <label>
-                Registration
-                <input name="plate" required placeholder="LEA-2847" />
-              </label>
-              <label>
-                Service
-                <select name="service">
-                  {data.services.rows.map((r) => (
-                    <option key={r.Service}>{r.Service}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Technician
-                <select name="technician">
-                  {["Ali Raza", "Usman Shah", "Hassan Ali"].map((n) => (
-                    <option key={n}>{n}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Date
-                <input
-                  name="date"
-                  type="date"
-                  defaultValue="2024-10-24"
-                  required
-                />
-              </label>
-              <label>
-                Time · 09:00–18:00
-                <input
-                  name="time"
-                  type="time"
-                  min="09:00"
-                  max="17:00"
-                  step="1800"
-                  defaultValue="12:00"
-                  required
-                />
-              </label>
-            </div>
-            <label>
-              Customer notes
-              <textarea
-                name="notes"
-                placeholder="What does the customer need help with?"
-              />
-            </label>
-            <div className="form-actions">
-              <Button type="button" onClick={() => setModal("")}>
-                Cancel
-              </Button>
-              <Button variant="primary" type="submit">
-                Create booking
-              </Button>
-            </div>
-          </form>
-        </Modal>
-      )}
-      {modal === "work-order" && (
-        <Modal title="Create work order" onClose={() => setModal("")}>
-          <form
-            className="form"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const f = new FormData(e.currentTarget)
-              const b = bookings.find((b) => b.id === f.get("booking"))!
-              if (!b) return
-
-              const payload = {
-                customer: b.customer,
-                vehicle: b.vehicle,
-                plate: b.plate,
-                service: b.service,
-                technician: b.technician,
-                due: "05:00 PM",
-                amount: 0,
-              }
-
-              fetchBackendApi<Job>("work-orders", {
-                method: "POST",
-                body: JSON.stringify(payload),
-              })
-                .then((created) => {
-                  setJobs((prev) => [...prev, created])
-                  setModal("")
-                  notify("Work order created and recorded in PostgreSQL.")
-                })
-                .catch((_err) => {
-                  setJobs([
-                    ...jobs,
-                    {
-                      id: `WO-${2044 + jobs.length}`,
-                      customer: b.customer,
-                      vehicle: b.vehicle,
-                      plate: b.plate,
-                      service: b.service,
-                      technician: b.technician,
-                      status: "Checked In",
-                      priority: "Normal",
-                      due: "05:00 PM",
-                      amount: 0,
-                    },
-                  ])
-                  setModal("")
-                  notify("Work order created (offline fallback).")
-                })
-            }}
-          >
-            <p className="muted">
-              A booking is not a work order. Create a separate intake record
-              when the vehicle arrives.
-            </p>
-            <label>
-              Customer / booking
-              <select name="booking">
-                {bookings.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.id} · {b.customer} · {b.plate}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Odometer reading (km)
-              <input type="number" required min="0" placeholder="42000" />
-            </label>
-            <label>
-              Customer complaint
-              <textarea required placeholder="Describe the requested work" />
-            </label>
-            <Button variant="primary" type="submit">
-              Create intake record
-            </Button>
-          </form>
-        </Modal>
       )}
       {modal === "customer" && (
         <Modal title="Add customer" onClose={() => setModal("")}>
