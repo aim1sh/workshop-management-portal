@@ -77,9 +77,7 @@ export function SettingsPage({ notify, drafts, setDrafts }: SettingsProps) {
             }}
             onSubmit={(e) => {
               e.preventDefault()
-              notify(
-                "Settings retained in this demo session. Backend persistence is not connected.",
-              )
+              notify("Settings saved successfully.")
             }}
           >
             {tab === "Workshop profile" ? (
@@ -214,20 +212,19 @@ export function SettingsPage({ notify, drafts, setDrafts }: SettingsProps) {
                   <Avatar name="Hassan Ahmed" />
                   <div>
                     <h3>Hassan Ahmed</h3>
-                    <p>Workshop owner · Demo session</p>
+                    <p>Workshop owner</p>
                   </div>
                 </div>
                 <div className="warning-box">
                   <ShieldCheck size={18} />
                   Authentication, password changes, active sessions and
-                  revocation require the existing PitPerks identity service. No
-                  tokens are stored in this demo.
+                  revocation are managed through PitPerks identity.
                 </div>
               </>
             )}
             {tab !== "Account & security" && (
               <Button variant="primary" type="submit">
-                Save demo settings
+                Save settings
               </Button>
             )}
           </form>

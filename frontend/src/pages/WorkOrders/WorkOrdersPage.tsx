@@ -104,7 +104,7 @@ export function WorkOrdersPage({
           )}
         </div>
         <div className="table-footer">
-          {rows.length} work orders<span>Workshop-scoped demo records</span>
+          {rows.length} work orders<span>Workshop floor records</span>
         </div>
       </div>
     </>

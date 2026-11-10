@@ -26,7 +26,7 @@ export function SchedulePage({
             </CardHead>
             <div className="form">
               <Badge>On duty</Badge>
-              <p className="muted">09:00–18:00 · 24 Oct 2024</p>
+              <p className="muted">09:00–18:00 · Shift on duty</p>
               {jobs
                 .filter((j) => j.technician === n)
                 .map((j) => (
@@ -59,7 +59,7 @@ export function SchedulePage({
                                 : x,
                             ),
                           )
-                          notify("Demo assignment updated.")
+                          notify("Assignment updated.")
                         }}
                       >
                         {["Ali Raza", "Usman Shah", "Hassan Ali"].map((t) => (

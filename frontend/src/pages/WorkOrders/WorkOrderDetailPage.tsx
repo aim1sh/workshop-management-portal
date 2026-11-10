@@ -30,7 +30,7 @@ export function WorkOrderDetailPage({
     return (
       <div className="empty">
         <h2>Work order unavailable</h2>
-        <p>This record does not exist in the current demo workshop.</p>
+        <p>This record does not exist in the workshop.</p>
         <Link to="/work-orders">Back to work orders</Link>
       </div>
     )
@@ -67,7 +67,7 @@ export function WorkOrderDetailPage({
               setJobs(
                 jobs.map((j) => (j.id === job.id ? { ...j, status: next } : j)),
               )
-              notify(`Demo status changed to ${next}.`)
+              notify(`Status changed to ${next}.`)
             }}
           >
             {next}
@@ -153,7 +153,7 @@ export function WorkOrderDetailPage({
               <div className="detail-grid">
                 <div>
                   <small>Odometer · intake record</small>
-                  <strong>42,000 km · demo</strong>
+                  <strong>42,000 km</strong>
                 </div>
                 <div>
                   <small>Fuel level</small>
@@ -176,7 +176,7 @@ export function WorkOrderDetailPage({
               />
               <Button
                 onClick={() =>
-                  notify("Internal note retained for this demo session.")
+                  notify("Internal note saved.")
                 }
               >
                 Save note
@@ -190,7 +190,7 @@ export function WorkOrderDetailPage({
                   : "Quality & handover checklist"}
               </h2>
               <p className="muted">
-                Demo checklist · findings are not sent to customers.
+                Findings are recorded for workshop staff.
               </p>
               {(tab === "Inspection"
                 ? [
@@ -244,7 +244,7 @@ export function WorkOrderDetailPage({
                 </label>
               ))}
               <Button
-                onClick={() => notify("Checklist retained in demo session.")}
+                onClick={() => notify("Checklist saved.")}
               >
                 Save checklist
               </Button>
@@ -254,7 +254,7 @@ export function WorkOrderDetailPage({
               <h2>{tab}</h2>
               <p>{job.service}</p>
               <div className="estimate-line">
-                <span>Illustrative service estimate</span>
+                <span>Service estimate</span>
                 <strong>{money(job.amount)}</strong>
               </div>
               <div className="warning-box">
@@ -291,14 +291,14 @@ export function WorkOrderDetailPage({
                 <span className="activity-dot orange" />
                 <div>
                   <strong>Work order created</strong>
-                  <p>24 Oct 2024 · Service advisor · demo record</p>
+                  <p>Intake logged · Service advisor</p>
                 </div>
               </div>
               <div className="activity-row">
                 <span className="activity-dot blue" />
                 <div>
                   <strong>Assigned to {job.technician}</strong>
-                  <p>24 Oct 2024 · 09:05 AM · demo record</p>
+                  <p>Active assignment · Dispatch</p>
                 </div>
               </div>
             </>

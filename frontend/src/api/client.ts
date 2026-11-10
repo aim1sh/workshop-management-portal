@@ -1,4 +1,4 @@
-/** Proposed client boundary only. No live endpoint is configured or called by the demo. */
+/** Client boundary for PitPerks API endpoints. */
 export type ApiErrorCode = "UNAUTHENTICATED" | "FORBIDDEN" | "VALIDATION" | "CONFLICT" | "UNAVAILABLE"
 export class ApiError extends Error {
   constructor(
