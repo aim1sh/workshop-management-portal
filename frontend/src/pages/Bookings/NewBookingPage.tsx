@@ -10,6 +10,7 @@ interface NewBookingPageProps {
   bookings: Booking[]
   setBookings: React.Dispatch<React.SetStateAction<Booking[]>>
   services: { Service: string; [key: string]: any }[]
+  technicians?: string[]
   notify: (msg: string) => void
 }
 
@@ -17,6 +18,7 @@ export function NewBookingPage({
   bookings,
   setBookings,
   services,
+  technicians = [],
   notify,
 }: NewBookingPageProps) {
   const navigate = useNavigate()
@@ -40,12 +42,13 @@ export function NewBookingPage({
   const serviceSelectOptions = serviceOptions.map((s) => ({ value: s, label: s }))
   const [service, setService] = useState(serviceOptions[0])
 
-  const technicianSelectOptions = [
-    { value: "Ali Raza", label: "Ali Raza · Senior Diagnostics" },
-    { value: "Usman Shah", label: "Usman Shah · Brakes & Suspension" },
-    { value: "Hassan Ali", label: "Hassan Ali · Periodic Maintenance" },
-  ]
-  const [technician, setTechnician] = useState("Ali Raza")
+  const technicianSelectOptions =
+    technicians && technicians.length > 0
+      ? technicians.map((t) => ({ value: t, label: t }))
+      : [{ value: "Unassigned", label: "Unassigned / General Queue" }]
+  const [technician, setTechnician] = useState(
+    technicians && technicians.length > 0 ? technicians[0] : "Unassigned"
+  )
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -53,10 +56,12 @@ export function NewBookingPage({
     const f = new FormData(e.currentTarget)
     const time = String(f.get("time"))
     const date = String(f.get("date"))
-    const tech = technician || String(f.get("technician") || "Ali Raza")
+    const defaultTech = technicians && technicians.length > 0 ? technicians[0] : "Unassigned"
+    const tech = technician || String(f.get("technician") || defaultTech)
     const serv = service || String(f.get("service") || serviceOptions[0])
 
     if (
+      tech !== "Unassigned" &&
       bookingConflict(bookings, {
         time,
         technician: tech,
@@ -260,7 +265,11 @@ export function NewBookingPage({
                   inputId="booking-technician"
                   name="technician"
                   value={selectedTechnicianOption}
-                  onChange={(opt: any) => setTechnician(opt?.value || "Ali Raza")}
+                  onChange={(opt: any) =>
+                    setTechnician(
+                      opt?.value || (technicians && technicians.length > 0 ? technicians[0] : "Unassigned")
+                    )
+                  }
                   options={technicianSelectOptions}
                   placeholder="Select technician..."
                   isSearchable

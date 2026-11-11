@@ -144,6 +144,7 @@ function AppContent() {
   const navigate = useNavigate()
   const [bookings, setBookings] = useState(initialBookings)
   const [jobs, setJobs] = useState(initialJobs)
+  const [technicians, setTechnicians] = useState<string[]>([])
   const [data, setData] = useState(directories)
   const [settingsDrafts, setSettingsDrafts] = useState<SettingsDrafts>({})
   const [mobile, setMobile] = useState(false)
@@ -310,7 +311,7 @@ function AppContent() {
       })
       .catch((err) => console.log("[API] Invoices fetch:", err.message))
 
-    fetchBackendApi<{ items: Array<{ fullName: string; role: string; email: string; isActive: boolean }> }>("employees")
+    fetchBackendApi<{ items: Array<{ id?: string; name?: string; fullName?: string; role?: string; email?: string; specialty?: string; activeJobs?: number; status?: string; isActive?: boolean }> }>("employees")
       .then((res) => {
         if (res.items) {
           setData((prev) => ({
@@ -318,17 +319,25 @@ function AppContent() {
             employees: {
               ...prev.employees,
               rows: res.items.map((e) => ({
-                Employee: e.fullName,
-                Role: e.role,
-                Specialty: "Automotive Service",
-                "Assigned jobs": 0,
-                Status: e.isActive ? "Active" : "Inactive",
+                Employee: e.name || e.fullName || "Team Member",
+                Role: e.role || "Technician",
+                Specialty: e.specialty || "Automotive Service",
+                "Assigned jobs": e.activeJobs || 0,
+                Status: e.status || (e.isActive ? "Active" : "Inactive"),
               })),
             },
           }))
         }
       })
       .catch((err) => console.log("[API] Employees fetch:", err.message))
+
+    fetchBackendApi<string[]>("technicians")
+      .then((techs) => {
+        if (Array.isArray(techs)) {
+          setTechnicians(techs)
+        }
+      })
+      .catch((err) => console.log("[API] Technicians fetch:", err.message))
   }, [])
 
   useEffect(() => {
@@ -393,6 +402,9 @@ function AppContent() {
         rows: [...data[key].rows, row],
       },
     })
+    if (key === "employees" && row.Employee) {
+      setTechnicians((prev) => Array.from(new Set([...prev, String(row.Employee)])))
+    }
     notify("Record saved.")
   }
 
@@ -615,6 +627,7 @@ function AppContent() {
                   jobs={jobs}
                   invoices={data.invoices.rows}
                   open={open}
+                  technicians={technicians}
                 />
               }
             />
@@ -637,6 +650,7 @@ function AppContent() {
                   setBookings={setBookings}
                   services={data.services.rows}
                   notify={notify}
+                  technicians={technicians}
                 />
               }
             />
@@ -657,6 +671,7 @@ function AppContent() {
                   bookings={bookings}
                   services={data.services.rows}
                   notify={notify}
+                  technicians={technicians}
                 />
               }
             />
@@ -733,7 +748,12 @@ function AppContent() {
             <Route
               path="/schedule"
               element={
-                <SchedulePage jobs={jobs} setJobs={setJobs} notify={notify} />
+                <SchedulePage
+                  jobs={jobs}
+                  setJobs={setJobs}
+                  notify={notify}
+                  technicians={technicians}
+                />
               }
             />
             <Route

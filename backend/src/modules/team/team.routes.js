@@ -21,7 +21,7 @@ router.get('/', async (req, res, next) => {
        JOIN workshop_memberships m ON m.user_id = u.id AND m.workshop_id = $1
        LEFT JOIN employee_profiles ep ON ep.user_id = u.id AND ep.workshop_id = $1
        LEFT JOIN work_orders wo ON wo.technician_id = u.id AND wo.workshop_id = $1
-       WHERE m.is_active = true
+       WHERE m.is_active = true AND m.role != 'owner'
        GROUP BY u.id, u.full_name, u.email, ep.phone, m.role, ep.specialty
        ORDER BY u.full_name ASC`,
       [workshopId]

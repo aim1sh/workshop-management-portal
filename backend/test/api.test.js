@@ -51,18 +51,17 @@ describe('PitPerks Backend PostgreSQL Integration Tests', () => {
     assert.equal(typeof data.metrics.todayBookings, 'number');
     assert.equal(typeof data.metrics.activeWorkOrders, 'number');
     assert.ok(Array.isArray(data.technicians), 'Technicians array present');
-    assert.ok(data.technicians.length >= 3, 'At least 3 technicians configured');
   });
 
   test('4. Booking conflict prevents overlapping booking within 45 minutes', async () => {
-    // 1. Insert a baseline booking for Ali Raza at 09:00 on 2026-11-20
+    // 1. Insert a baseline booking at 09:00 on 2026-11-20
     const baseRes = await fetch(`${BASE_URL}/bookings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         customer: 'Conflict Tester Baseline',
         plate: 'CON-0001',
-        technician: 'Ali Raza',
+        technician: 'Hassan Ahmed',
         date: '2026-11-20',
         time: '09:00',
         service: 'Diagnostics',
@@ -77,7 +76,7 @@ describe('PitPerks Backend PostgreSQL Integration Tests', () => {
       body: JSON.stringify({
         customer: 'Conflict Tester Overlap',
         plate: 'CON-0002',
-        technician: 'Ali Raza',
+        technician: 'Hassan Ahmed',
         date: '2026-11-20',
         time: '09:15',
         service: 'Diagnostics',
@@ -101,7 +100,7 @@ describe('PitPerks Backend PostgreSQL Integration Tests', () => {
         phone: '0300 9998877',
         vehicle: '2022 Honda City',
         plate: `TST-${Math.floor(Math.random() * 9000 + 1000)}`,
-        technician: 'Ali Raza',
+        technician: 'Test Technician',
         date: `2027-11-${uniqueDay}`,
         time: uniqueTime,
         service: 'Brake Check',
@@ -167,7 +166,7 @@ describe('PitPerks Backend PostgreSQL Integration Tests', () => {
         phone: '0300 1234500',
         vehicle: 'Toyota Test Yaris',
         plate: 'TST-WO01',
-        technician: 'Ali Raza',
+        technician: 'Test Technician',
         complaint: 'Integration test work order',
         service: 'Oil & filter change',
         odometer: 10000,

@@ -98,7 +98,7 @@ router.get('/overview', async (req, res, next) => {
       vehiclesInWorkshop: parseInt(woRows[0]?.in_workshop || 0, 10),
       activeWorkOrders: parseInt(woRows[0]?.active || 0, 10),
       awaitingApproval: parseInt(woRows[0]?.awaiting_approval || 0, 10),
-      outstandingBalance: Number(finRows[0]?.balance_due || 66500),
+      outstandingBalance: Number(finRows[0]?.balance_due || 0),
     };
 
     res.json({

@@ -10,6 +10,7 @@ interface NewWorkOrderPageProps {
   setJobs: React.Dispatch<React.SetStateAction<Job[]>>
   bookings: Booking[]
   services: { Service: string; [key: string]: any }[]
+  technicians?: string[]
   notify: (msg: string) => void
 }
 
@@ -18,6 +19,7 @@ export function NewWorkOrderPage({
   setJobs,
   bookings,
   services,
+  technicians = [],
   notify,
 }: NewWorkOrderPageProps) {
   const navigate = useNavigate()
@@ -25,13 +27,15 @@ export function NewWorkOrderPage({
   const [sourceType, setSourceType] = useState<"walkin" | "booking">("walkin")
   const [selectedBookingId, setSelectedBookingId] = useState("")
 
+  const defaultTech = technicians && technicians.length > 0 ? technicians[0] : "Unassigned"
+
   // Form state
   const [customer, setCustomer] = useState("")
   const [phone, setPhone] = useState("")
   const [vehicle, setVehicle] = useState("")
   const [plate, setPlate] = useState("")
   const [service, setService] = useState("")
-  const [technician, setTechnician] = useState("Ali Raza")
+  const [technician, setTechnician] = useState(defaultTech)
   const [priority, setPriority] = useState("Normal")
   const [odometer, setOdometer] = useState("")
   const [fuelLevel, setFuelLevel] = useState("1/2")
@@ -55,11 +59,10 @@ export function NewWorkOrderPage({
 
   const serviceSelectOptions = serviceOptions.map((s) => ({ value: s, label: s }))
 
-  const technicianSelectOptions = [
-    { value: "Ali Raza", label: "Ali Raza · Senior Diagnostics" },
-    { value: "Usman Shah", label: "Usman Shah · Brakes & Suspension" },
-    { value: "Hassan Ali", label: "Hassan Ali · Periodic Maintenance" },
-  ]
+  const technicianSelectOptions =
+    technicians && technicians.length > 0
+      ? technicians.map((t) => ({ value: t, label: t }))
+      : [{ value: "Unassigned", label: "Unassigned / General Queue" }]
 
   const fuelSelectOptions = [
     { value: "Reserve", label: "Reserve / Low" },
@@ -90,7 +93,7 @@ export function NewWorkOrderPage({
       setVehicle(b.vehicle || "")
       setPlate(b.plate || "")
       setService(b.service || serviceOptions[0])
-      setTechnician(b.technician || "Ali Raza")
+      setTechnician(b.technician || defaultTech)
     }
   }
 
@@ -104,7 +107,7 @@ export function NewWorkOrderPage({
       vehicle: vehicle.trim(),
       plate: plate.trim().toUpperCase(),
       service: service || serviceOptions[0],
-      technician: technician || "Ali Raza",
+      technician: technician || defaultTech,
       status: "Checked In",
       priority,
       due: dueTime || "05:00 PM",
@@ -440,7 +443,7 @@ export function NewWorkOrderPage({
                   inputId="wo-technician"
                   name="technician"
                   value={selectedTechnicianOption}
-                  onChange={(opt: any) => setTechnician(opt?.value || "Ali Raza")}
+                  onChange={(opt: any) => setTechnician(opt?.value || defaultTech)}
                   options={technicianSelectOptions}
                   placeholder="Select technician..."
                   isSearchable

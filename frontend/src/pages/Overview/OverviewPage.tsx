@@ -138,11 +138,13 @@ export function OverviewPage({
   jobs,
   invoices,
   open,
+  technicians = [],
 }: {
   bookings: Booking[]
   jobs: Job[]
   invoices: Row[]
   open: (name: string) => void
+  technicians?: string[]
 }) {
   const [range, setRange] = useState("Today")
   const finance = financeSummary(invoices)
@@ -515,48 +517,68 @@ export function OverviewPage({
             </Link>
           </CardHead>
           <div className="workload-list">
-            {["Ali Raza", "Usman Shah", "Hassan Ali"].map((name, i) => {
-              const activeCount = jobs.filter(
-                (j) => j.technician === name,
-              ).length
-              return (
-                <Link to="/schedule" className="workload-person" key={name}>
-                  <Avatar name={name} color={i} />
-                  <div>
+            {technicians.length > 0 ? (
+              technicians.map((name, i) => {
+                const activeCount = jobs.filter(
+                  (j) => j.technician === name,
+                ).length
+                return (
+                  <Link to="/schedule" className="workload-person" key={name}>
+                    <Avatar name={name} color={i} />
                     <div>
-                      <strong>{name}</strong>
-                      <span>
-                        {activeCount} active{" "}
-                        {activeCount === 1 ? "job" : "jobs"}
-                      </span>
+                      <div>
+                        <strong>{name}</strong>
+                        <span>
+                          {activeCount} active{" "}
+                          {activeCount === 1 ? "job" : "jobs"}
+                        </span>
+                      </div>
+                      <div className="workload-track">
+                        <span
+                          className={`workload-fill fill-${i % 3}`}
+                          style={{
+                            width: `${Math.min(100, activeCount * 33)}%`,
+                          }}
+                        />
+                      </div>
+                      <small>Automotive Technician</small>
                     </div>
-                    <div className="workload-track">
-                      <span
-                        className={`workload-fill fill-${i}`}
-                        style={{
-                          width: `${Math.min(100, activeCount * 33)}%`,
-                        }}
-                      />
-                    </div>
-                    <small>
-                      {
-                        [
-                          "Engine & AC specialist",
-                          "Brakes & suspension",
-                          "Electrical & wheel services",
-                        ][i]
-                      }
-                    </small>
-                  </div>
-                  <Badge>{activeCount >= 3 ? "Busy" : "Available"}</Badge>
+                    <Badge>{activeCount >= 3 ? "Busy" : "Available"}</Badge>
+                  </Link>
+                )
+              })
+            ) : (
+              <div
+                className="empty"
+                style={{ padding: "32px 16px", textAlign: "center" }}
+              >
+                <p>No technicians currently on duty.</p>
+                <Link
+                  to="/employees"
+                  className="text-link"
+                  style={{ marginTop: "8px", display: "inline-block" }}
+                >
+                  Invite technician
+                  <ArrowRight
+                    size={14}
+                    style={{
+                      display: "inline",
+                      verticalAlign: "middle",
+                      marginLeft: "4px",
+                    }}
+                  />
                 </Link>
-              )
-            })}
+              </div>
+            )}
           </div>
-          <div className="workload-note">
-            <span className="live-dot" />3 technicians on duty
-            <span>{jobs.length} assigned jobs</span>
-          </div>
+          {technicians.length > 0 && (
+            <div className="workload-note">
+              <span className="live-dot" />
+              {technicians.length}{" "}
+              {technicians.length === 1 ? "technician" : "technicians"} on duty
+              <span>{jobs.length} assigned jobs</span>
+            </div>
+          )}
         </div>
       </section>
       <section className="dashboard-bottom-grid lower-grid">
