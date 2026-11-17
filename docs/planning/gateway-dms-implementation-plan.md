@@ -299,17 +299,21 @@ flowchart TD
 
 ### 3.2 Indicative Timeline Range
 
-| Phase | Description | Indicative Schedule | Estimated Effort (SP) | Target Deliverables |
-|---|---|---|---|---|
-| **Phase 0** | Organization, RBAC, Security & Audit Foundation | **Weeks 1–2** | 26 SP | Department hierarchy, 7-action RBAC, immutable audit log |
-| **Phase 1** | Accounts, General Ledger & Cashier Management | **Weeks 3–5** | 36 SP | Double-entry GL, Chart of Accounts, Cashier shift closing |
-| **Phase 2** | Spare Parts Catalog & Multi-Store Inventory | **Weeks 6–8** | 32 SP | Jetour parts master, multi-location stock, WAC, GRN |
-| **Phase 3** | Mechanical Workshop Service Evolution | **Weeks 9–11** | 34 SP | Rapid intake, Job Cards, Service packages, Gate passes |
-| **Phase 4** | Body & Paint Operations & Insurance Split | **Weeks 12–14** | 32 SP | 2D damage canvas, insurance cases, dual split billing |
-| **Phase 5** | Vehicle Sales Management System | **Weeks 15–18** | 42 SP | Leads CRM, commercial stock by VIN, booking orders |
-| **Phase 6** | Director Executive Dashboard & Dealership BI | **Weeks 19–20** | 22 SP | Consolidated executive BI, transactional drill-downs |
-| **Phase 7** | Operations, DR Testing, Training & Go-Live | **Weeks 21–22** | 20 SP | UAT sign-off, DR drill, staff training, production cutover |
-| **Total** | **Complete Gateway Motors DMS Delivery** | **22 Weeks** | **244 SP** | **Integrated 3S Dealership Management System** |
+| Phase | Description | Indicative Schedule | Estimated Effort (SP) | Target Deliverables | Blocked by Decisions |
+|---|---|---|---|---|---|
+| **Phase 0** | Organization, RBAC, Security & Audit Foundation | **Weeks 1–2** | 26 SP | Department hierarchy, 7-action RBAC, immutable audit log | `DEC-01`, `DEC-08` |
+| **Phase 1** | Accounts, General Ledger & Cashier Management | **Weeks 3–5** | 36 SP | Double-entry GL, Chart of Accounts, Cashier shift closing | `DEC-02`, `DEC-03`, `DEC-07` |
+| **Phase 2** | Spare Parts Catalog & Multi-Store Inventory | **Weeks 6–8** | 32 SP | Jetour parts master, multi-location stock, WAC, GRN | `DEC-04` |
+| **Phase 3** | Mechanical Workshop Service Evolution | **Weeks 9–11** | 34 SP | Rapid intake, Job Cards, Service packages, Gate passes | `DEC-09` |
+| **Phase 4** | Body & Paint Operations & Insurance Split | **Weeks 12–14** | 32 SP | 2D damage canvas, insurance cases, dual split billing | `DEC-05` |
+| **Phase 5** | Vehicle Sales Management System | **Weeks 15–18** | 42 SP | Leads CRM, commercial stock by VIN, booking orders | `DEC-06` |
+| **Phase 6** | Director Executive Dashboard & Dealership BI | **Weeks 19–20** | 22 SP | Consolidated executive BI, transactional drill-downs | `DEC-10` |
+| **Phase 7** | Operations, DR Testing, Training & Go-Live | **Weeks 21–22** | 20 SP | UAT sign-off, DR drill, staff training, production cutover | None |
+| **Total** | **Complete Gateway Motors DMS Delivery** | **22 Weeks** | **244 SP** | **Integrated 3S Dealership Management System** | — |
 
-*Note on Timeline Adaptation*: This schedule represents an indicative 22-week baseline assuming the full 4-person engineering squad. If contributors are assigned sequentially or in smaller teams, the week ranges will scale proportionately along the critical path identified in Section 2.
+> [!IMPORTANT] Roadmap Assumptions & Effort vs. Elapsed Time Distinction
+> - **Effort vs. Elapsed Time**: The total engineering effort across all phases is estimated at **244 Story Points** (equivalent to approximately **160 person-days** of net focused development and automated testing).
+> - **Calendar Roadmap (22 Weeks)**: The 22-week schedule assumes the full 4-person engineering team described in Section 3.1 operating concurrently across backend, frontend, and QA streams with standard two-week sprint cadences.
+> - **Client Governance & Review Latency**: The timeline assumes Gateway Motors management and designated department champions review sprint demos and sign off on architectural and policy decisions (`DEC-01` through `DEC-10`) within **3 business days** of presentation. Extended review cycles or delayed decisions will shift dependent phases along the critical path.
+> - **Sequential or Reduced Resourcing**: If the project is staffed with fewer engineers or executed sequentially by individual contributors, calendar duration will scale proportionately while total story point effort remains constant.
 
