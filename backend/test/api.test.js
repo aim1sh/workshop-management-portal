@@ -53,6 +53,8 @@ describe('PitPerks Backend PostgreSQL Integration Tests', () => {
       if (parseInt(wsCount.rows[0].count, 10) === 0) {
         console.log('[TEST] Seeding baseline test fixtures into test database...');
         await seed();
+        const { seedDemoAccounts } = await import('../src/db/seeds/development/seed_demo_accounts.js');
+        await seedDemoAccounts();
       }
     }
 

@@ -120,6 +120,9 @@ export async function authenticate(req, res, next) {
             }
           }
 
+          const rawPermissions = mem.permissions || (isSuper ? ['*'] : []);
+          const safePermissions = isSuper ? ['*'] : rawPermissions.filter(p => p !== '*');
+
           req.membership = {
             role: mem.role,
             roleCode: mem.role_code || mem.role,
@@ -127,7 +130,7 @@ export async function authenticate(req, res, next) {
             departmentCode: mem.department_code || departmentCode,
             isSuper,
             isPlatformAdmin: false,
-            permissions: mem.permissions || (isSuper ? ['*'] : []),
+            permissions: safePermissions,
             actions,
           };
         } else {
