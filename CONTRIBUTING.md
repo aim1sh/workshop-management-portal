@@ -1,99 +1,136 @@
-# Contributing to PitPerks Workshop Manager
+# Contributing to Gateway Motors DMS (PitPerks)
 
-Thank you for contributing! To keep the codebase stable and coordinate across the frontend and backend smoothly, all teammates follow the workflow described below.
+Thank you for contributing! To keep the codebase stable and coordinate across frontend and backend streams effectively as we build out the Gateway Motors Faisalabad (Jetour Dealership) Dealer Management System, all contributors must follow this workflow.
 
 ---
 
-## 1. Project Roles & Workflow
+## 1. Project Governance & Roles
 
-- **Project Lead (`@aim1sh`)**: Defines requirements, creates and assigns GitHub issues, conducts code reviews, resolves business policy decisions, and performs all merges into `main`.
+- **Project Lead / Owner (`@aim1sh`)**:
+  - Exclusively defines development priorities, approves requirements, and assigns tasks.
+  - Reviews and signs off on architectural and policy decisions (`DEC-01` through `DEC-10`).
+  - Performs code review and merges all Pull Requests into `main`.
 - **Contributors**:
-  1. Pick up only issues explicitly assigned to you by the project lead.
-  2. Consult the design specifications in [`docs/product/pitperks-product-design-review.md`](docs/product/pitperks-product-design-review.md) before writing frontend UI code.
-  3. Branch off the latest `main`.
-  4. Keep pull requests focused on the assigned task.
-  5. Ensure all checks pass and document test evidence in your PR.
+  - Work strictly from assigned GitHub issues. **Contributors do not assign themselves issues or decide requirements independently.**
+  - Read the relevant planning documents before writing any code.
+  - Proactively flag any unresolved policy or architecture decisions blocking their work.
+  - Coordinate schema migrations and API contracts before writing dependent frontend code.
+  - Keep PRs scoped to manageable work packages and provide verifiable test proof.
 
 ---
 
-## 2. Product Designs, Wireframes & Component Specs
+## 2. Pre-Implementation Workflow & Planning Baseline
 
-All approved product designs, screen specifications, and design system components are documented in:
-👉 **[`docs/product/pitperks-product-design-review.md`](docs/product/pitperks-product-design-review.md)**
+Before claiming, branching, or beginning work on any task, contributors must review the following:
 
-When implementing or modifying any user interface, refer to the following sections:
-- **Section 2**: Page-by-page operational reviews (covering all 23 application routes).
-- **Section 4**: Shared design system components (`SearchableCombobox`, `LifecycleActionHeader`, `AccessibleDataTable`, `OptimisticSyncIndicator`, `PaymentCollectionDrawer`).
-- **Section 5**: Annotated wireframes (Unified Work Order Hub, 60-Second Walk-In Intake Drawer, Mobile Technician Bay View).
-- **Section 6**: Prioritized opportunity backlog with provisional effort estimates.
+1. **Check Requirements Traceability**:
+   - Locate the assigned requirement in [`docs/planning/gateway-dms-requirements-matrix.md`](docs/planning/gateway-dms-requirements-matrix.md).
+   - Understand the requirement type (`[CLIENT-EXPLICIT]`, `[TECHNICAL-NECESSITY]`, `[RECOMMENDATION]`, or `[PENDING-DECISION]`).
+2. **Review Work Package Specification**:
+   - Inspect the corresponding work package in [`docs/planning/gateway-dms-wbs.md`](docs/planning/gateway-dms-wbs.md).
+   - Review frontend forms, backend endpoints, database schema changes, RBAC roles, and verification criteria.
+3. **Verify Decision Blockers**:
+   - Check [`docs/planning/gateway-dms-decisions-and-risks.md`](docs/planning/gateway-dms-decisions-and-risks.md).
+   - If your assigned task depends on an unresolved decision (`DEC-01` to `DEC-10` with status *Pending Approval*), **you must identify that blocker in the issue and seek explicit sign-off from `@aim1sh` before locking in an architectural choice**.
+4. **Review Acceptance Scenario**:
+   - Inspect the matching test scenario in [`docs/planning/gateway-dms-acceptance-checklist.md`](docs/planning/gateway-dms-acceptance-checklist.md).
+   - Ensure you understand both positive flows and negative security/validation edge cases.
 
 ---
 
-## 3. Branching and Development Flow
+## 3. Progress Tracking & Definition of Done
 
-1. **Sync with `main` before starting:**
+- **GitHub Issues**: Track day-to-day task execution, discussion, and contributor assignments.
+- **Planning Documents**: Define authoritative scope, cross-department dependencies, and formal acceptance criteria.
+- **Criteria for Marking a Task / WBS Item Implemented or Verified**:
+  - PRs **must not** claim requirements or WBS items as done unless:
+    1. All database migrations apply and roll back cleanly without data loss.
+    2. Backend endpoints enforce explicit role-based access checks and validation invariants.
+    3. Associated automated tests in `test/` or `frontend/tests/` pass cleanly.
+    4. All steps in the corresponding acceptance checklist are verified.
+  - If an approved requirement changes during development, the PR contributor must update the corresponding references in `docs/planning/`.
+
+---
+
+## 4. Branching & Commit Guidelines
+
+1. **Always branch off fresh `main`:**
    ```bash
    git checkout main
    git pull origin main
    ```
 
-2. **Create a task branch:**
-   Use clear branch naming:
-   - `feature/<issue-number>-<short-description>` (e.g., `feature/12-booking-cancellation`)
-   - `fix/<issue-number>-<short-description>` (e.g., `fix/45-tax-calculation-rounding`)
-   - `chore/<issue-number>-<short-description>` (e.g., `chore/78-update-deps`)
+2. **Branch Naming Standard:**
+   Each branch must cover a manageable work package and reference its GitHub issue:
+   - `feature/<issue-number>-<short-description>` (e.g., `feature/50-quick-intake-drawer`)
+   - `fix/<issue-number>-<short-description>` (e.g., `fix/42-cashier-rounding-error`)
+   - `chore/<issue-number>-<short-description>` (e.g., `chore/15-general-ledger-migration`)
 
-   ```bash
-   git checkout -b feature/12-booking-cancellation
-   ```
-
-3. **Install dependencies & build locally:**
-   ```bash
-   # From root:
-   pnpm install # or npm install
-   npm run build
-   npm test
+3. **Link Identifiers in Commits:**
+   Mention the WBS ID and Requirement ID in commit messages where applicable:
+   ```text
+   feat(sales): add commercial vehicle stock schema (WBS-H.3.2, REQ-SLS-09)
    ```
 
 ---
 
-## 4. Cross-Stack Coordination (Frontend & Backend)
+## 5. Cross-Stack Coordination (Frontend & Backend)
 
-When a task spans both the frontend and backend, follow these coordination rules:
+When a task spans frontend and backend components:
 
-1. **Agree on the API contract first:**
-   - Define the endpoint path, HTTP method, query/body schema, and status codes before implementation.
-   - Reference `backend/API_REQUIREMENTS.md` and existing route conventions in `backend/src/modules/`.
-2. **Dependent PRs & Merge Order:**
-   - If changes require separate PRs (e.g., backend API first, then frontend UI), explicitly declare the dependency in both PR descriptions.
-   - **Database migrations and backend endpoints must be merged and deployed before frontend changes that depend on them.**
-   - Include the merge order in the PR summary (e.g., `"Merge backend PR #14 first, then this frontend PR #15"`).
-3. **Backward Compatibility:**
-   - Avoid breaking changes to existing endpoints that frontend mock fixtures or active pages rely on.
-
----
-
-## 5. Testing Requirements
-
-Before opening a pull request:
-- **Frontend changes**: Run `npm test` (domain tests) and `npm run build` (type check & bundling).
-- **Backend changes**: Ensure PostgreSQL is running, then run `cd backend && npm test`. If introducing new endpoints or business rules, add corresponding integration tests in `backend/test/`.
-- **Manual verification**: Verify the user flow in the browser at `http://localhost:8443`.
-- **Accessibility check**: Test key navigation (`Tab`, `Shift+Tab`, `Enter`, `Escape`) to ensure interactive elements receive visible focus.
+1. **Agree on API & Schema Contracts First:**
+   - Define URL paths, HTTP verbs, payload schemas, and response shapes before writing UI code.
+   - Database migrations and backend endpoints must be coordinated before dependent frontend work.
+2. **Dependent PRs & Sequence:**
+   - If backend and frontend are submitted in separate PRs, explicitly state the merge order in both descriptions:
+     *(e.g., "Merge backend PR #60 first, then frontend PR #61")*.
+3. **Database Migration Safety:**
+   - Never modify an existing numbered migration that has been merged into `main`. Create a new sequential migration file in `backend/src/db/migrations/`.
 
 ---
 
-## 6. Opening a Pull Request
+## 6. Local Setup, Testing & Verification Commands
 
-1. **Link the assigned issue:** Include `Closes #<issue-number>` or `Fixes #<issue-number>` in your PR description.
-2. **Fill out the Pull Request Template:**
-   - Summarize what was changed and why.
-   - For any PR changing a user-facing screen or workflow, provide:
-     - **Before & After Evidence**: Screenshots or short screen recordings across desktop (1280px+) and mobile (375px) viewports.
-     - **Accessibility Evidence**: Confirmation of keyboard focus order, ARIA attributes, and 44px+ touch targets.
-     - **Current Behavior vs. Proposed Design**: Clearly label what the screen did before and which pattern from [`docs/product/pitperks-product-design-review.md`](docs/product/pitperks-product-design-review.md) was implemented.
-     - **Owner Decisions Requested**: Explicitly flag any unresolved business policy questions for the project lead (`@aim1sh`).
-   - Highlight any **new environment variables, database migrations, or API changes**.
-   - Note that effort estimates and timing targets in the backlog are provisional.
-3. **Code Review:** The project lead will review your PR, request changes if needed, and merge it into `main`. Do not merge your own PRs.
+Refer to the verified setup instructions in [`README.md`](README.md#🚀-step-by-step-setup-guide) to avoid contradictory configuration steps.
 
+### Verified Test & Build Commands
+
+Before submitting a Pull Request, run the repository's verified test commands:
+
+```bash
+# 1. Run frontend domain unit tests:
+npm test
+# (or cd frontend && npm test)
+
+# 2. Run backend integration tests (requires running backend server & local PG):
+npm run test:backend
+# (or cd backend && npm test)
+
+# 3. Verify frontend TypeScript compilation & production build:
+npm run build
+# (or cd frontend && npm run build)
+
+# 4. Check migration status:
+cd backend && npm run migrate:status
+```
+
+---
+
+## 7. Pull Request Requirements
+
+Every Pull Request must include:
+
+1. **Issue & Scope Linking**:
+   - Link the assigned GitHub issue (`Closes #<issue-number>`).
+   - List the linked **WBS ID** (e.g., `WBS-F.1.1`) and **Requirement IDs** (e.g., `REQ-MEC-01`).
+2. **Behavior Changes**: Clear description of what the PR changes and why.
+3. **Permission Checks**: List which roles (`Director`, `Service Advisor`, `Cashier`, etc.) are permitted and how unauthorized access is blocked.
+4. **Database Changes**: Detail any migrations, table additions, triggers, or index modifications.
+5. **Verification Proof**:
+   - Terminal output of passing automated tests (`npm test`, `npm run test:backend`).
+   - For UI changes, attach **Before & After screenshots** or screen recordings across desktop (1280px+) and mobile (375px) viewports.
+   - Note keyboard navigation testing (`Tab`, `Enter`, `Esc`).
+6. **Decision Status**: If the task touches any decision in `docs/planning/gateway-dms-decisions-and-risks.md`, state the sign-off status.
+
+> [!CAUTION] Merge Authority
+> Only `@aim1sh` reviews and merges Pull Requests into `main`. Do not merge your own PRs.

@@ -257,7 +257,7 @@ Each assignable work package includes:
   - Create table `journal_entries` (`id`, `dealership_id`, `entry_number`, `entry_date`, `department_code`, `reference_type`, `reference_id`, `narration`, `created_by`, `posted_at`).
   - Create table `journal_lines` (`id`, `entry_id`, `account_id`, `debit_amount`, `credit_amount`, `description`).
   - Check constraint: `debit_amount >= 0 AND credit_amount >= 0 AND (debit_amount > 0 OR credit_amount > 0)`.
-  - Migration `015_general_ledger_engine.sql`. Seed Jetour standard Chart of Accounts.
+  - Migration `015_general_ledger_engine.sql`. Seed proposed 3S Dealership Chart of Accounts template (subject to Accounts Manager review; no OEM standard was provided in client spec).
 - **Roles & Permissions**:
   - Accounts Manager: Full access.
   - Cashier: No access to General Ledger journal entry creation.
@@ -269,7 +269,7 @@ Each assignable work package includes:
 
 ##### Implementation Checklist
 - [ ] `TASK-C.1.1.1`: Create migration `015_general_ledger_engine.sql` with Chart of Accounts, Journal Entries, and Lines.
-- [ ] `TASK-C.1.1.2`: Seed Jetour 3S Dealership Chart of Accounts (Assets, Liabilities, Equity, Revenue, COGS, Expenses).
+- [ ] `TASK-C.1.1.2`: Seed proposed 3S Dealership Chart of Accounts template (Assets, Liabilities, Equity, Revenue, COGS, Expenses; subject to finance sign-off).
 - [ ] `TASK-C.1.1.3`: Implement transactional posting service `backend/src/modules/accounts/ledgerService.js`.
 - [ ] `TASK-C.1.1.4`: Implement validation middleware rejecting unbalanced journal entries.
 - [ ] `TASK-C.1.1.5`: Build Chart of Accounts & GL Explorer in `frontend/src/pages/Accounts/GeneralLedgerPage.tsx`.
@@ -420,7 +420,7 @@ Each assignable work package includes:
 - **User Outcome**: Cashier reconciles physical cash, submits shift closing, and flags discrepancies. Authorized managers can execute controlled reversals with complete audit trail.
 - **Frontend Layer**:
   - "Close Shift" reconciliation screen displaying calculated system receipts, payments, and expected cash.
-  - Cash Denomination Counter input table (PKR 5000, 1000, 500, 100, 50 notes).
+  - Cash Denomination Counter input table (PKR 5000, 1000, 500, 100, 50 notes; software-house operational recommendation to streamline daily physical counting).
   - Reversal request dialog requiring reason, original receipt reference, and manager authorization.
 - **Backend Layer**:
   - `POST /api/cashier/sessions/close`: Computes expected cash, records physical count, flags discrepancy, closes session.
@@ -638,7 +638,7 @@ Each assignable work package includes:
 
 ##### Implementation Checklist
 - [ ] `TASK-F.3.1.1`: Create migration `023_service_packages_and_warranty.sql` for service packages and gate passes.
-- [ ] `TASK-F.3.1.2`: Seed Jetour Pakistan periodic maintenance packages for Dashing and X70 Plus.
+- [ ] `TASK-F.3.1.2`: Seed Jetour Pakistan periodic maintenance packages for T2 (explicit in Sec 5.1), and illustrative proposals for Dashing and X70 Plus.
 - [ ] `TASK-F.3.1.3`: Implement automatic invoice consolidation service in `backend/src/modules/invoices/invoicingService.js`.
 - [ ] `TASK-F.3.1.4`: Build Service Package Selector in `frontend/src/pages/WorkOrders/ServicePackageSelector.tsx`.
 - [ ] `TASK-F.3.1.5`: Build Gate Pass generation and print layout `frontend/src/components/vouchers/GatePassVoucher.tsx`.
@@ -653,10 +653,10 @@ Each assignable work package includes:
 #### `WBS-G.1.1`: Body & Paint Accident Repair Job Cards & Damage Diagramming
 - **Linked Requirements**: `REQ-BNP-01`, `REQ-BNP-02`, `REQ-BNP-06`, `REQ-BNP-08`
 - **Existing Issues**: #44
-- **User Outcome**: Dedicated Body & Paint module allowing advisors to open accident repair cards, upload collision photographs, and record damage on an interactive 2D vehicle diagram.
+- **User Outcome**: Dedicated Body & Paint module allowing advisors to open accident repair cards, upload collision photographs, and record damage on a vehicle damage diagram (interactive 2D canvas recommended by software house).
 - **Frontend Layer**:
   - Dedicated Body & Paint workspace route (`/body-and-paint`).
-  - Accident Intake view: Interactive vehicle damage marking canvas (front bumper, hood, fenders, doors, quarter panels, roof, rear).
+  - Accident Intake view: Interactive vehicle damage marking canvas (front bumper, hood, fenders, doors, quarter panels, roof, rear; with photo upload fallback).
   - Photo upload gallery supporting multi-angle accident inspection photos.
 - **Backend Layer**:
   - `POST /api/body-and-paint/job-cards`: Creates B&P job card with damage points and photo references.
