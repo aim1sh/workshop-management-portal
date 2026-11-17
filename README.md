@@ -5,6 +5,13 @@ A full-stack auto workshop management portal designed for auto repair centers, s
 - **Product Blueprint & HCI Review**: [`docs/product/pitperks-product-design-review.md`](docs/product/pitperks-product-design-review.md)
 - **Launch Readiness & Backlog Roadmap**: [Issue #25](https://github.com/aim1sh/workshop-management-portal/issues/25)
 
+### 📋 Gateway Motors Faisalabad (Jetour Dealership) — DMS Planning Baseline
+- **Requirements Traceability Matrix**: [`docs/planning/gateway-dms-requirements-matrix.md`](docs/planning/gateway-dms-requirements-matrix.md)
+- **Work Breakdown Structure (WBS) & Implementation Checklists**: [`docs/planning/gateway-dms-wbs.md`](docs/planning/gateway-dms-wbs.md)
+- **Phased Implementation Plan & Business Rule Architecture**: [`docs/planning/gateway-dms-implementation-plan.md`](docs/planning/gateway-dms-implementation-plan.md)
+- **Decision Register, Accounting Policies & Risk Matrix**: [`docs/planning/gateway-dms-decisions-and-risks.md`](docs/planning/gateway-dms-decisions-and-risks.md)
+- **Client Acceptance Test Checklists (All 8 Scenarios)**: [`docs/planning/gateway-dms-acceptance-checklist.md`](docs/planning/gateway-dms-acceptance-checklist.md)
+
 ---
 
 ## 🛠️ Tech Stack & Architecture
