@@ -46,6 +46,7 @@ Before claiming, branching, or beginning work on any task, contributors must rev
 
 - **GitHub Issues**: Track day-to-day task execution, discussion, and contributor assignments.
 - **Planning Documents**: Define authoritative scope, cross-department dependencies, and formal acceptance criteria.
+- **Verification Reports**: Review [`docs/verification/phase-0-verification-report.md`](docs/verification/phase-0-verification-report.md) for architectural baselines, 7-action RBAC matrices, and migration standards established in Phase 0.
 - **Criteria for Marking a Task / WBS Item Implemented or Verified**:
   - PRs **must not** claim requirements or WBS items as done unless:
     1. All database migrations apply and roll back cleanly without data loss.

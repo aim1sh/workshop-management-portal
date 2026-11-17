@@ -6,12 +6,19 @@
 import pg from 'pg';
 import bcryptjs from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
-import 'dotenv/config';
+import { fileURLToPath } from 'url';
+import { config } from '../../../config/index.js';
 
-const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL ||
-    'postgresql://postgres:postgres@localhost:5432/pitperks_dev',
-});
+function getSeedPool() {
+  if (config.isTest && !config.database.dbName.includes('test') && !process.env.ALLOW_UNSAFE_TEST_DB) {
+    throw new Error(
+      `[PitPerks Security Error] Refusing to seed non-test database '${config.database.dbName}' in test mode.`
+    );
+  }
+  return new pg.Pool({
+    connectionString: config.database.url,
+  });
+}
 
 // Stable seed UUIDs (deterministic so seeds are idempotent)
 const IDS = {
@@ -67,6 +74,7 @@ const IDS = {
 };
 
 async function seed() {
+  const pool = getSeedPool();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -276,14 +284,19 @@ async function seed() {
     `, [IDS.offer_2,IDS.workshop,'Winter-ready checkup',IDS.svc_inspect,'fixed',1000,'scheduled','2024-11-01T00:00:00+05:00','2024-11-30T23:59:59+05:00',IDS.owner]);
 
     // 16. Expense categories + expenses
-    const expCatId = uuidv4();
-    const expCatId2 = uuidv4();
-    await client.query(`
-      INSERT INTO expense_categories (id,workshop_id,name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING
-    `, [expCatId, IDS.workshop, 'Utilities']);
-    await client.query(`
-      INSERT INTO expense_categories (id,workshop_id,name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING
-    `, [expCatId2, IDS.workshop, 'Supplies']);
+    const cat1 = await client.query(`
+      INSERT INTO expense_categories (id,workshop_id,name) VALUES ($1,$2,$3)
+      ON CONFLICT (workshop_id, name) DO UPDATE SET name = EXCLUDED.name
+      RETURNING id
+    `, [uuidv4(), IDS.workshop, 'Utilities']);
+    const expCatId = cat1.rows[0].id;
+
+    const cat2 = await client.query(`
+      INSERT INTO expense_categories (id,workshop_id,name) VALUES ($1,$2,$3)
+      ON CONFLICT (workshop_id, name) DO UPDATE SET name = EXCLUDED.name
+      RETURNING id
+    `, [uuidv4(), IDS.workshop, 'Supplies']);
+    const expCatId2 = cat2.rows[0].id;
     await client.query(`
       INSERT INTO expenses (workshop_id,category_id,reference,description,amount,expense_date,recorded_by)
       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING
@@ -305,4 +318,9 @@ async function seed() {
   }
 }
 
-seed().catch(e => { console.error(e); process.exit(1); });
+export { seed };
+
+const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isDirectRun) {
+  seed().catch(e => { console.error(e); process.exit(1); });
+}

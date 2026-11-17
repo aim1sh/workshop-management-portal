@@ -29,7 +29,12 @@ export type Job = {
   inspectionConditions?: Record<string, string>
 }
 
-export const money = (amount: number) => `PKR ${amount.toLocaleString("en-PK")}`
+export const money = (amount?: number | string | null): string => {
+  if (amount === undefined || amount === null) return "PKR 0"
+  const num = typeof amount === "number" ? amount : Number(amount)
+  if (isNaN(num)) return "PKR 0"
+  return `PKR ${num.toLocaleString("en-PK")}`
+}
 
 export const stages = [
   "Booked",

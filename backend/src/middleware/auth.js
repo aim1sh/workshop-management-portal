@@ -19,49 +19,123 @@ export async function authenticate(req, res, next) {
     if (token) {
       try {
         const payload = jwt.verify(token, config.jwt.accessSecret);
-        req.user = payload;
+        // Verify user account exists and is still active
+        const { rows: uRows } = await query(
+          'SELECT id, email, full_name, is_active, is_platform_admin FROM users WHERE id = $1',
+          [payload.id]
+        );
+        if (uRows.length === 0 || !uRows[0].is_active) {
+          return next(new AuthError('Account has been deactivated or not found'));
+        }
+        req.user = {
+          id: uRows[0].id,
+          email: uRows[0].email,
+          fullName: uRows[0].full_name,
+          isPlatformAdmin: Boolean(uRows[0].is_platform_admin),
+        };
+        req.isPlatformAdmin = Boolean(uRows[0].is_platform_admin);
       } catch (err) {
-        // Token invalid or expired
+        if (err instanceof AuthError) {
+          return next(err);
+        }
         return next(new AuthError('Session token is expired or invalid'));
       }
-    } else if (config.isDev) {
-      // In development, default to seeded owner for interactive convenience
-      const { rows } = await query(
-        'SELECT id, email, full_name FROM users WHERE id = $1',
-        [DEFAULT_USER_ID]
-      );
-      if (rows.length > 0) {
-        req.user = {
-          id: rows[0].id,
-          email: rows[0].email,
-          fullName: rows[0].full_name,
-        };
-      }
+    } else {
+      req.user = null;
     }
 
-    // Attach workshop context
-    const workshopId = req.headers['x-workshop-id'] || req.params.workshopId || DEFAULT_WORKSHOP_ID;
+    // Attach workshop and dealership context
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    let rawWorkshopId = req.headers['x-workshop-id'] || req.params.workshopId;
+    let workshopId = (rawWorkshopId && uuidRegex.test(rawWorkshopId)) ? rawWorkshopId : null;
+
+    if (req.user && !workshopId && !req.user.isPlatformAdmin) {
+      const { rows: userMem } = await query(
+        `SELECT workshop_id FROM workshop_memberships WHERE user_id = $1 AND is_active = true LIMIT 1`,
+        [req.user.id]
+      );
+      if (userMem.length > 0) {
+        workshopId = userMem[0].workshop_id;
+      }
+    }
+    workshopId = workshopId || DEFAULT_WORKSHOP_ID;
+
+    // Resolve dealership for this workshop
+    const { rows: wsRows } = await query(
+      `SELECT dealership_id FROM workshops WHERE id = $1`,
+      [workshopId]
+    );
+    const dealershipId = req.headers['x-dealership-id'] || wsRows[0]?.dealership_id || '00000000-0000-0000-0000-000000000001';
+    const departmentCode = req.headers['x-department-code'] || 'DEP-MEC';
+
     req.workshopId = workshopId;
+    req.dealershipId = dealershipId;
+    req.departmentCode = departmentCode;
 
     if (req.user) {
-      // Fetch user's membership and permissions in this workshop
-      const { rows: memRows } = await query(
-        `SELECT role, permissions, is_active 
-         FROM workshop_memberships 
-         WHERE user_id = $1 AND workshop_id = $2`,
-        [req.user.id, workshopId]
-      );
-      if (memRows.length > 0 && memRows[0].is_active) {
+      if (req.user.isPlatformAdmin) {
         req.membership = {
-          role: memRows[0].role,
-          permissions: memRows[0].permissions || ['*'],
+          role: 'platform_super_admin',
+          roleCode: 'platform_super_admin',
+          roleName: 'Platform Super Admin',
+          departmentCode: 'DEP-PLT',
+          isSuper: true,
+          isPlatformAdmin: true,
+          permissions: ['*'],
+          actions: {},
         };
       } else {
-        req.membership = {
-          role: 'owner',
-          permissions: ['*'],
-        };
+        // Fetch user's membership and role in this workshop
+        const { rows: memRows } = await query(
+          `SELECT m.role, m.permissions, m.department_code, m.is_active, m.role_id,
+                  r.code as role_code, r.name as role_name
+           FROM workshop_memberships m
+           LEFT JOIN roles r ON r.id = m.role_id
+           WHERE m.user_id = $1 AND m.workshop_id = $2`,
+          [req.user.id, workshopId]
+        );
+        if (memRows.length > 0 && memRows[0].is_active) {
+          const mem = memRows[0];
+          const isSuper = ['owner', 'director'].includes((mem.role || '').toLowerCase()) ||
+                          ['owner', 'director'].includes((mem.role_code || '').toLowerCase());
+
+          const actions = {};
+          if (mem.role_id) {
+            const { rows: permRows } = await query(
+              `SELECT resource, can_view, can_create, can_edit, can_approve, can_export, can_reverse, can_delete
+               FROM role_permissions
+               WHERE role_id = $1`,
+              [mem.role_id]
+            );
+            for (const p of permRows) {
+              actions[p.resource] = {
+                view: p.can_view,
+                create: p.can_create,
+                edit: p.can_edit,
+                approve: p.can_approve,
+                export: p.can_export,
+                reverse: p.can_reverse,
+                delete: p.can_delete,
+              };
+            }
+          }
+
+          req.membership = {
+            role: mem.role,
+            roleCode: mem.role_code || mem.role,
+            roleName: mem.role_name || mem.role,
+            departmentCode: mem.department_code || departmentCode,
+            isSuper,
+            isPlatformAdmin: false,
+            permissions: mem.permissions || (isSuper ? ['*'] : []),
+            actions,
+          };
+        } else {
+          req.membership = null;
+        }
       }
+    } else {
+      req.membership = null;
     }
 
     next();
@@ -77,15 +151,38 @@ export function requireAuth(req, res, next) {
   next();
 }
 
-export function requirePermission(permission) {
+export function requirePlatformAdmin(req, res, next) {
+  if (!req.user || !req.user.isPlatformAdmin) {
+    return next(new ForbiddenError('Platform administration privileges required'));
+  }
+  next();
+}
+
+export function requirePermission(resource, action = 'view') {
   return (req, res, next) => {
     if (!req.membership) {
       return next(new ForbiddenError('No active membership for this workshop'));
     }
-    const perms = req.membership.permissions || [];
-    if (perms.includes('*') || perms.includes(permission)) {
+    // Platform Super Admin is for platform oversight, not arbitrary tenant operational manipulation without tenant assignment
+    if (req.membership.isPlatformAdmin) {
       return next();
     }
-    return next(new ForbiddenError(`Missing required permission: ${permission}`));
+    // Tenant Super roles (owner, director) bypass granular checks within their workshop/dealership
+    if (req.membership.isSuper) {
+      return next();
+    }
+    // Check 7-action matrix if role has normalized permissions
+    if (req.membership.actions && Object.keys(req.membership.actions).length > 0) {
+      const resActions = req.membership.actions[resource];
+      if (resActions && resActions[action] === true) {
+        return next();
+      }
+      return next(new ForbiddenError(`Permission denied: Requires '${action}' on '${resource}'`));
+    }
+    // Fallback check against legacy permissions array
+    if (req.membership.permissions && (req.membership.permissions.includes('*') || req.membership.permissions.includes(resource) || req.membership.permissions.includes(`${resource}:${action}`))) {
+      return next();
+    }
+    return next(new ForbiddenError(`Permission denied: Requires '${action}' on '${resource}'`));
   };
 }

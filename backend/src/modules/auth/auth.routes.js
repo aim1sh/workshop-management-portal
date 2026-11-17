@@ -7,7 +7,7 @@ import { query } from '../../shared/db.js';
 import { config } from '../../config/index.js';
 import { validate } from '../../middleware/validate.js';
 import { AuthError, ValidationError } from '../../shared/errors.js';
-import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID } from '../../middleware/auth.js';
+import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requireAuth } from '../../middleware/auth.js';
 
 const router = Router();
 
@@ -20,7 +20,9 @@ router.post('/login', validate(loginSchema), async (req, res, next) => {
   try {
     const { email, password } = req.body;
     const { rows } = await query(
-      `SELECT u.id, u.email, u.password_hash, u.full_name, m.role, m.permissions, m.workshop_id
+      `SELECT u.id, u.email, u.password_hash, u.full_name, u.is_active,
+              u.failed_login_attempts, u.locked_until,
+              m.role, m.permissions, m.workshop_id
        FROM users u
        LEFT JOIN workshop_memberships m ON m.user_id = u.id AND m.is_active = true
        WHERE u.email = $1`,
@@ -32,10 +34,45 @@ router.post('/login', validate(loginSchema), async (req, res, next) => {
     }
 
     const user = rows[0];
+
+    // Check account lockout
+    if (user.locked_until && new Date(user.locked_until) > new Date()) {
+      const remainingMinutes = Math.max(1, Math.ceil((new Date(user.locked_until).getTime() - Date.now()) / (60 * 1000)));
+      const err = new AuthError(`Account is temporarily locked due to too many failed login attempts. Try again in ${remainingMinutes} minute(s).`);
+      err.statusCode = 423;
+      throw err;
+    }
+
+    // Check active status
+    if (!user.is_active) {
+      throw new AuthError('Account has been deactivated. Please contact your administrator.');
+    }
+
     const match = await bcryptjs.compare(password, user.password_hash);
     if (!match) {
-      throw new AuthError('Invalid email or password');
+      const attempts = (user.failed_login_attempts || 0) + 1;
+      if (attempts >= 5) {
+        await query(
+          `UPDATE users SET failed_login_attempts = $1, locked_until = NOW() + INTERVAL '15 minutes' WHERE id = $2`,
+          [attempts, user.id]
+        );
+        const err = new AuthError('Account has been locked for 15 minutes due to 5 failed login attempts.');
+        err.statusCode = 423;
+        throw err;
+      } else {
+        await query(
+          `UPDATE users SET failed_login_attempts = $1 WHERE id = $2`,
+          [attempts, user.id]
+        );
+        throw new AuthError('Invalid email or password');
+      }
     }
+
+    // Successful login: reset failed attempts and update last_login_at
+    await query(
+      `UPDATE users SET failed_login_attempts = 0, locked_until = NULL, last_login_at = NOW() WHERE id = $1`,
+      [user.id]
+    );
 
     const workshopId = user.workshop_id || DEFAULT_WORKSHOP_ID;
     const token = jwt.sign(
@@ -71,8 +108,8 @@ router.post('/login', validate(loginSchema), async (req, res, next) => {
         id: user.id,
         name: user.full_name,
         email: user.email,
-        role: user.role || 'owner',
-        permissions: user.permissions || ['*'],
+        role: user.role || 'technician',
+        permissions: user.permissions || [],
       },
     });
   } catch (err) {
@@ -82,6 +119,10 @@ router.post('/login', validate(loginSchema), async (req, res, next) => {
 
 router.post('/logout', async (req, res, next) => {
   try {
+    const token = req.body?.refreshToken;
+    if (token) {
+      await query('DELETE FROM refresh_sessions WHERE token_hash = $1', [token]).catch(() => {});
+    }
     res.clearCookie('access_token');
     res.json({ success: true, message: 'Logged out successfully' });
   } catch (err) {
@@ -89,18 +130,159 @@ router.post('/logout', async (req, res, next) => {
   }
 });
 
-router.get('/session', async (req, res, next) => {
+router.get('/demo-accounts', async (req, res, next) => {
   try {
-    const userId = req.user?.id || DEFAULT_USER_ID;
+    if (!config.enableDemoAccounts) {
+      return res.status(403).json({
+        enabled: false,
+        message: 'Demonstration accounts are disabled in this environment.',
+        businesses: [],
+      });
+    }
+
+    // Query active dealerships
+    const { rows: dealerships } = await query(`
+      SELECT id, name, code, city, address
+      FROM dealerships
+      WHERE is_active = true
+      ORDER BY code ASC
+    `);
+
+    // Query seeded users and roles
+    const { rows: users } = await query(`
+      SELECT u.id, u.email, u.full_name,
+             m.role, m.department_code, m.workshop_id,
+             r.code as role_code, r.name as role_name, r.description as role_desc,
+             w.name as workshop_name, w.dealership_id,
+             d.name as department_name
+      FROM users u
+      JOIN workshop_memberships m ON m.user_id = u.id AND m.is_active = true
+      JOIN workshops w ON w.id = m.workshop_id
+      JOIN roles r ON r.id = m.role_id
+      LEFT JOIN departments d ON d.dealership_id = w.dealership_id AND d.code = m.department_code
+      WHERE u.is_active = true
+      ORDER BY r.code ASC
+    `);
+
+    const ROLE_INTENDED_ACCESS = {
+      director: 'Full administrative authority across all modules, approvals, and audit logs.',
+      service_advisor: 'Vehicle reception, customer bookings, job card creation, and estimates.',
+      technician: 'Mechanical bay job execution, task completion, and inspection checklist.',
+      storekeeper: 'Parts catalog, inventory stock counts, parts issues, and reorder alerts.',
+      cashier: 'Customer payment collection, receipt voucher issuance, and cashier reconciliation.',
+      accounts_manager: 'General ledger oversight, invoice/payment approvals, and expense management.',
+      salesperson: 'Vehicle sales leads, customer KYC vault, quotations, and booking orders.',
+    };
+
+    const businesses = dealerships.map(dl => {
+      const accounts = users
+        .filter(u => u.dealership_id === dl.id)
+        .map(u => ({
+          userId: u.id,
+          email: u.email,
+          fullName: u.full_name,
+          roleCode: u.role_code || u.role,
+          roleName: u.role_name || u.role,
+          departmentCode: u.department_code,
+          departmentName: u.department_name || u.department_code,
+          workshopId: u.workshop_id,
+          workshopName: u.workshop_name,
+          dealershipId: dl.id,
+          dealershipName: dl.name,
+          dealershipCode: dl.code,
+          city: dl.city,
+          intendedAccess: ROLE_INTENDED_ACCESS[u.role_code] || u.role_desc || 'Authorized workspace access.',
+          demoPassword: config.demoUserPassword,
+        }));
+
+      return {
+        id: dl.id,
+        name: dl.name,
+        code: dl.code,
+        city: dl.city,
+        address: dl.address,
+        accounts,
+      };
+    });
+
+    res.json({
+      enabled: true,
+      platformAdmin: {
+        implemented: true,
+        name: 'Platform Super Admin',
+        roleCode: 'platform_super_admin',
+        description: 'Cross-tenant platform governance, dealership onboarding, and system-wide audit oversight.',
+        accounts: [
+          {
+            userId: '00000000-0000-0000-0000-000000000000',
+            email: 'superadmin@pitperks.platform',
+            fullName: 'Platform Super Admin',
+            roleCode: 'platform_super_admin',
+            roleName: 'Platform Super Admin',
+            departmentCode: 'DEP-PLT',
+            departmentName: 'Global Platform Governance',
+            dealershipName: 'PitPerks Platform Network',
+            dealershipCode: 'PLATFORM',
+            city: 'Cloud Network',
+            intendedAccess: 'Global tenant provisioning, cross-tenant operational metrics, and audit oversight.',
+            demoPassword: config.demoUserPassword,
+          },
+        ],
+      },
+      businesses,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/session', requireAuth, async (req, res, next) => {
+  try {
+    if (req.user?.isPlatformAdmin) {
+      return res.json({
+        user: {
+          id: req.user.id,
+          name: req.user.fullName,
+          email: req.user.email,
+          role: 'platform_super_admin',
+          roleName: 'Platform Super Admin',
+          isPlatformAdmin: true,
+          permissions: ['*'],
+          actions: {},
+          departmentCode: 'DEP-PLT',
+          dealershipId: null,
+          dealershipName: 'PitPerks Platform Network',
+          dealershipCode: 'PLATFORM',
+        },
+        workshop: {
+          id: null,
+          name: 'Global Platform Console',
+          city: 'Cloud Network',
+          dealershipName: 'PitPerks Platform Network',
+          dealershipId: null,
+        },
+      });
+    }
+
+    const userId = req.user.id;
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
 
     const { rows: userRows } = await query(
-      `SELECT u.id, u.email, u.full_name, m.role, m.permissions
+      `SELECT u.id, u.email, u.full_name, m.role, m.permissions, m.department_code, m.workshop_id,
+              r.name as role_name, r.code as role_code,
+              d.id as dealership_id, d.name as dealership_name, d.code as dealership_code
        FROM users u
        LEFT JOIN workshop_memberships m ON m.user_id = u.id AND m.workshop_id = $2
+       LEFT JOIN roles r ON r.id = m.role_id
+       LEFT JOIN workshops w ON w.id = m.workshop_id
+       LEFT JOIN dealerships d ON d.id = w.dealership_id
        WHERE u.id = $1`,
       [userId, workshopId]
     );
+
+    if (userRows.length === 0) {
+      throw new AuthError('User session not found');
+    }
 
     const { rows: wsRows } = await query(
       `SELECT id, name, address, city, phone, email, timezone, currency_code, operating_hours
@@ -108,36 +290,37 @@ router.get('/session', async (req, res, next) => {
       [workshopId]
     );
 
-    const user = userRows[0] || {
-      id: DEFAULT_USER_ID,
-      email: 'hassan@autocare.example',
-      full_name: 'Hassan Ahmed',
-      role: 'Workshop Owner',
-      permissions: ['*'],
-    };
-
+    const user = userRows[0];
     const ws = wsRows[0] || {
-      name: 'AutoCare Workshop',
-      address: '24 Main Boulevard, Gulberg III',
-      city: 'Lahore',
-      phone: '042 35761234',
-      email: 'hello@autocare.example',
-      operatingHours: '09:00 - 18:00 (Mon - Sat)',
+      name: 'PitPerks Workshop',
+      address: 'Main Boulevard',
+      city: 'Faisalabad',
+      phone: '',
+      email: '',
+      operatingHours: '',
     };
 
     res.json({
       user: {
         id: user.id,
         name: user.full_name,
-        role: user.role || 'Workshop Owner',
+        role: user.role_code || user.role || 'technician',
+        roleName: user.role_name || user.role,
         email: user.email,
-        permissions: user.permissions || ['*'],
+        permissions: req.membership?.permissions || user.permissions || [],
+        actions: req.membership?.actions || {},
+        departmentCode: user.department_code || req.departmentCode || 'DEP-MEC',
+        dealershipId: user.dealership_id,
+        dealershipName: user.dealership_name || 'PitPerks Dealership',
+        dealershipCode: user.dealership_code || 'PP-01',
       },
       workshop: {
         id: ws.id,
         name: ws.name,
         address: ws.address,
         city: ws.city,
+        dealershipName: user.dealership_name || 'PitPerks Dealership',
+        dealershipId: user.dealership_id,
         phone: ws.phone,
         email: ws.email,
         operatingHours: ws.operating_hours,

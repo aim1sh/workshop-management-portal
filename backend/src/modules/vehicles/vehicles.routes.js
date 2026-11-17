@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { query } from '../../shared/db.js';
-import { DEFAULT_WORKSHOP_ID } from '../../middleware/auth.js';
+import { DEFAULT_WORKSHOP_ID, requirePermission } from '../../middleware/auth.js';
 
 const router = Router();
 
 // GET /api/vehicles
-router.get('/', async (req, res, next) => {
+router.get('/', requirePermission('vehicles', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { search } = req.query;
@@ -55,7 +55,7 @@ router.get('/', async (req, res, next) => {
 });
 
 // POST /api/vehicles
-router.post('/', async (req, res, next) => {
+router.post('/', requirePermission('vehicles', 'create'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { make, model, year, plate, customerId, mileage } = req.body;

@@ -4,7 +4,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { config } from './config/index.js';
 import { checkConnection } from './shared/db.js';
-import { authenticate } from './middleware/auth.js';
+import { authenticate, requireAuth } from './middleware/auth.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 // Modular routes
@@ -22,6 +22,11 @@ import supplierRoutes from './modules/suppliers/suppliers.routes.js';
 import teamRoutes from './modules/team/team.routes.js';
 import growthRoutes from './modules/growth/growth.routes.js';
 import activityRoutes from './modules/activity/activity.routes.js';
+import organizationRoutes from './modules/organization/organization.routes.js';
+import adminUsersRoutes from './modules/admin/users.routes.js';
+import documentRoutes from './modules/documents/documents.routes.js';
+import approvalRoutes from './modules/approvals/approvals.routes.js';
+import platformRoutes from './modules/platform/platform.routes.js';
 
 const app = express();
 const PORT = config.port || 5001;
@@ -33,14 +38,29 @@ app.use(helmet({
 }));
 
 app.use(cors({
-  origin: [config.frontendUrl, 'http://localhost:8443', 'http://localhost:5173'],
+  origin: [config.frontendUrl, 'http://localhost:8443', 'http://localhost:5173', 'http://127.0.0.1:8443', 'http://127.0.0.1:5173'],
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Workshop-Id', 'X-Request-Id', 'Idempotency-Key'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'X-Workshop-Id',
+    'x-workshop-id',
+    'X-Request-Id',
+    'x-request-id',
+    'Idempotency-Key',
+    'idempotency-key',
+    'X-Department-Code',
+    'x-department-code',
+    'X-Dealership-Id',
+    'x-dealership-id',
+    'X-CSRF-Token',
+    'x-csrf-token',
+  ],
 }));
 
 app.use(cookieParser(config.cookie.secret));
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 // 2. Request Logging
 app.use((req, res, next) => {
@@ -70,10 +90,20 @@ app.use(authenticate);
 // 5. Mount API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api', authRoutes);
+app.use('/api/organization/departments', organizationRoutes);
+
+// Protect all subsequent operational routes with authentication
+app.use('/api', requireAuth);
+
+app.use('/api/organization', organizationRoutes);
+app.use('/api/platform', platformRoutes);
+app.use('/api/admin', adminUsersRoutes);
 app.use('/api', workshopRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/work-orders', workOrderRoutes);
 app.use('/api/customers', customerRoutes);
+app.use('/api/documents', documentRoutes);
+app.use('/api/approvals', approvalRoutes);
 app.use('/api/vehicles', vehicleRoutes);
 app.use('/api/services', serviceRoutes);
 app.use('/api/estimates', estimateRoutes);
@@ -104,21 +134,28 @@ app.use('/api/activity', activityRoutes);
 app.use(errorHandler);
 
 // 7. Start server and verify DB connection
-async function startServer() {
+async function startServer(port = PORT) {
   const dbOk = await checkConnection();
   if (!dbOk) {
     console.warn('[WARN] PostgreSQL connection check failed on startup. Retrying...');
   }
 
-  app.listen(PORT, () => {
-    console.log('====================================================');
-    console.log(` 🚗 PitPerks Workshop Manager Backend (PostgreSQL)`);
-    console.log(` ⚡ API Server running at http://localhost:${PORT}`);
-    console.log(` 🔌 Database: PostgreSQL connected`);
-    console.log('====================================================');
+  return new Promise((resolve) => {
+    const server = app.listen(port, () => {
+      console.log('====================================================');
+      console.log(` 🚗 PitPerks Workshop Manager Backend (PostgreSQL)`);
+      console.log(` ⚡ API Server running at http://localhost:${port}`);
+      console.log(` 🔌 Database: PostgreSQL (${config.database.dbName})`);
+      console.log('====================================================');
+      resolve(server);
+    });
   });
 }
 
-startServer();
+// In test environment, test suites manage their own isolated server lifecycle
+if (process.env.NODE_ENV !== 'test') {
+  startServer();
+}
 
+export { app, startServer };
 export default app;

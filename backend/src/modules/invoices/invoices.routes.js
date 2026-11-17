@@ -2,12 +2,12 @@ import { Router } from 'express';
 import { query, withTransaction } from '../../shared/db.js';
 import { BusinessRuleError, NotFoundError, ValidationError } from '../../shared/errors.js';
 import { logAudit } from '../../middleware/audit.js';
-import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID } from '../../middleware/auth.js';
+import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
 
 const router = Router();
 
 // GET /api/invoices
-router.get('/', async (req, res, next) => {
+router.get('/', requirePermission('invoices', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await query(
@@ -62,7 +62,7 @@ router.get('/', async (req, res, next) => {
 });
 
 // GET /api/invoices/summary (Financial metrics invariant check)
-router.get('/summary', async (req, res, next) => {
+router.get('/summary', requirePermission('invoices', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await query(
@@ -86,7 +86,7 @@ router.get('/summary', async (req, res, next) => {
 });
 
 // POST /api/invoices/:id/payments
-router.post('/:id/payments', async (req, res, next) => {
+router.post('/:id/payments', requirePermission('payments', 'create'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;

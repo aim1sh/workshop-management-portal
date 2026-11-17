@@ -18,8 +18,8 @@ PitPerks is an independently developed automotive operations and dealership mana
 > 6. **Executive Director Dashboard**: Unified cross-department business intelligence, real-time KPI monitoring, transactional drill-downs, and exportable financial statements.
 >
 > **Current Implementation vs. Planned Scope**:
-> - **Current Implementation**: A functional single-workshop portal providing booking intake, basic technician assignment, generic work orders, parts inventory catalog, customer directories, and simple invoicing.
-> - **Planned Scope**: A fully departmentalized DMS featuring granular 7-action RBAC, immutable tamper-proof audit trails, double-entry General Ledger, insurance split billing, multi-store WAC inventory, and commercial vehicle allocation by VIN.
+> - **Current Implementation (Phase 0 Complete)**: A multi-department, multi-tenant SaaS foundation featuring real JWT authentication, brute-force lockout, normalized 7-action RBAC, dynamic navigation and route guards, concurrency-safe document sequencing, PostgreSQL engine-enforced immutable audit logs, AES-256-GCM encrypted customer KYC vault, anti-self-approval workflow engine, and Platform Super Admin dealership onboarding. Comprehensive report: [`docs/verification/phase-0-verification-report.md`](docs/verification/phase-0-verification-report.md).
+> - **Planned Scope (Phases 1–7)**: Double-entry General Ledger, insurance split billing, multi-store WAC inventory, and commercial vehicle allocation by VIN.
 
 ---
 
@@ -27,9 +27,11 @@ PitPerks is an independently developed automotive operations and dealership mana
 
 All contributors must review the planning baseline before claiming or implementing tasks. Read the planning documents in this recommended order:
 
+0. [`docs/verification/phase-0-verification-report.md`](docs/verification/phase-0-verification-report.md) — **Phase 0 Verification & Architecture Report**: Implemented capabilities, role permission matrix, test results, and local verification instructions.
 1. [`docs/planning/pitperks-dms-requirements-matrix.md`](docs/planning/pitperks-dms-requirements-matrix.md) — **Requirements Traceability Matrix**: Complete inventory of 146 testable requirements mapped to source sections, departments, roles, acceptance conditions, and delivery phases.
 2. [`docs/planning/pitperks-dms-decisions-and-risks.md`](docs/planning/pitperks-dms-decisions-and-risks.md) — **Decision Register & Risk Matrix**: Product identity decisions and architectural/policy decisions (`DEC-00` through `DEC-10`) with blocked WBS tasks and risk mitigations.
 3. [`docs/planning/pitperks-dms-implementation-plan.md`](docs/planning/pitperks-dms-implementation-plan.md) — **Phased Implementation Plan**: 8-phase PitPerks development roadmap (Phases 0–7) defining cross-departmental contracts, sequence diagrams, state machines, and effort assumptions.
+   - ⚡ **Phase 0 Active Plan & Checklist**: [`docs/planning/pitperks-phase-0-implementation-plan.md`](docs/planning/pitperks-phase-0-implementation-plan.md) — Detailed implementation checklists, technical schemas, and PR phasing for Phase 0 (Foundation, RBAC, Document Vault & Audit).
 4. [`docs/planning/pitperks-dms-wbs.md`](docs/planning/pitperks-dms-wbs.md) — **Work Breakdown Structure (WBS)**: Assignable PitPerks work packages across Areas A through K with atomic task checklists, database schemas, API contracts, and verification commands.
 5. [`docs/planning/pitperks-dms-acceptance-checklist.md`](docs/planning/pitperks-dms-acceptance-checklist.md) — **Release Acceptance Checklist**: Step-by-step verification procedures and synthetic test fixtures for all 8 end-to-end operational scenarios.
 
