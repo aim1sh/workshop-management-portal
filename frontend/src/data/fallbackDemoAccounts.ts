@@ -1,0 +1,326 @@
+export interface DemoAccount {
+  userId: string
+  email: string
+  fullName: string
+  roleCode: string
+  roleName: string
+  departmentCode: string
+  departmentName: string
+  workshopId: string
+  workshopName: string
+  dealershipId: string
+  dealershipName: string
+  dealershipCode: string
+  city: string
+  intendedAccess: string
+  demoPassword?: string
+}
+
+export interface DemoBusiness {
+  id: string
+  name: string
+  code: string
+  city: string
+  address: string
+  accounts: DemoAccount[]
+}
+
+export interface DemoAccountsResponse {
+  enabled: boolean
+  message?: string
+  platformAdmin?: {
+    implemented: boolean
+    name: string
+    roleCode: string
+    description: string
+    accounts?: DemoAccount[]
+  }
+  businesses: DemoBusiness[]
+}
+
+export const FALLBACK_DEMO_DATA: DemoAccountsResponse = {
+  enabled: true,
+  platformAdmin: {
+    implemented: true,
+    name: "Platform Super Admin",
+    roleCode: "platform_super_admin",
+    description: "Cross-tenant platform governance, dealership onboarding, and system-wide audit oversight.",
+    accounts: [
+      {
+        userId: "00000000-0000-0000-0000-000000000000",
+        email: "superadmin@pitperks.platform",
+        fullName: "Platform Super Admin",
+        roleCode: "platform_super_admin",
+        roleName: "Platform Super Admin",
+        departmentCode: "DEP-PLT",
+        departmentName: "Global Platform Governance",
+        workshopId: "",
+        workshopName: "PitPerks Global Cloud",
+        dealershipId: "00000000-0000-0000-0000-000000000000",
+        dealershipName: "PitPerks Platform Network",
+        dealershipCode: "PLATFORM",
+        city: "Cloud Network",
+        intendedAccess: "Global tenant provisioning, cross-tenant operational metrics, and audit oversight.",
+        demoPassword: "DemoPassword123!",
+      },
+    ],
+  },
+  businesses: [
+    {
+      id: "00000000-0000-0000-0000-000000000001",
+      name: "PitPerks Flagship Dealership",
+      code: "PP-01",
+      city: "Lahore",
+      address: "Main West Canal Road",
+      accounts: [
+        {
+          userId: "00000000-0000-0000-0000-000000000010",
+          email: "hassan@autocare.example",
+          fullName: "Hassan Ahmed",
+          roleCode: "director",
+          roleName: "Managing Director",
+          departmentCode: "DEP-ACC",
+          departmentName: "Accounts & Finance",
+          workshopId: "00000000-0000-0000-0000-000000000001",
+          workshopName: "AutoCare Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000001",
+          dealershipName: "PitPerks Flagship Dealership",
+          dealershipCode: "PP-01",
+          city: "Lahore",
+          intendedAccess: "Full administrative authority across all modules, approvals, and audit logs.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000011",
+          email: "bilal@autocare.example",
+          fullName: "Bilal Khan",
+          roleCode: "service_advisor",
+          roleName: "Service Advisor",
+          departmentCode: "DEP-MEC",
+          departmentName: "Mechanical Bay",
+          workshopId: "00000000-0000-0000-0000-000000000001",
+          workshopName: "AutoCare Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000001",
+          dealershipName: "PitPerks Flagship Dealership",
+          dealershipCode: "PP-01",
+          city: "Lahore",
+          intendedAccess: "Vehicle reception, customer bookings, job card creation, and estimates.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000012",
+          email: "ali@autocare.example",
+          fullName: "Ali Raza",
+          roleCode: "technician",
+          roleName: "Technician",
+          departmentCode: "DEP-MEC",
+          departmentName: "Mechanical Bay",
+          workshopId: "00000000-0000-0000-0000-000000000001",
+          workshopName: "AutoCare Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000001",
+          dealershipName: "PitPerks Flagship Dealership",
+          dealershipCode: "PP-01",
+          city: "Lahore",
+          intendedAccess: "Mechanical bay job execution, task completion, and inspection checklist.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000014",
+          email: "tariq@autocare.example",
+          fullName: "Tariq Mahmood",
+          roleCode: "storekeeper",
+          roleName: "Storekeeper",
+          departmentCode: "DEP-PRT",
+          departmentName: "Spare Parts & Warehouse",
+          workshopId: "00000000-0000-0000-0000-000000000001",
+          workshopName: "AutoCare Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000001",
+          dealershipName: "PitPerks Flagship Dealership",
+          dealershipCode: "PP-01",
+          city: "Lahore",
+          intendedAccess: "Parts catalog, inventory stock counts, parts issues, and reorder alerts.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000016",
+          email: "zainab@autocare.example",
+          fullName: "Zainab Bibi",
+          roleCode: "cashier",
+          roleName: "Cashier",
+          departmentCode: "DEP-ACC",
+          departmentName: "Accounts & Finance",
+          workshopId: "00000000-0000-0000-0000-000000000001",
+          workshopName: "AutoCare Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000001",
+          dealershipName: "PitPerks Flagship Dealership",
+          dealershipCode: "PP-01",
+          city: "Lahore",
+          intendedAccess: "Customer payment collection, receipt voucher issuance, and cashier reconciliation.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000017",
+          email: "omair@autocare.example",
+          fullName: "Omair Farooq",
+          roleCode: "accounts_manager",
+          roleName: "Accounts Manager",
+          departmentCode: "DEP-ACC",
+          departmentName: "Accounts & Finance",
+          workshopId: "00000000-0000-0000-0000-000000000001",
+          workshopName: "AutoCare Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000001",
+          dealershipName: "PitPerks Flagship Dealership",
+          dealershipCode: "PP-01",
+          city: "Lahore",
+          intendedAccess: "General ledger oversight, invoice/payment approvals, and expense management.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000018",
+          email: "usman@autocare.example",
+          fullName: "Usman Ali",
+          roleCode: "salesperson",
+          roleName: "Salesperson",
+          departmentCode: "DEP-SLS",
+          departmentName: "Showroom & Vehicle Sales",
+          workshopId: "00000000-0000-0000-0000-000000000001",
+          workshopName: "AutoCare Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000001",
+          dealershipName: "PitPerks Flagship Dealership",
+          dealershipCode: "PP-01",
+          city: "Lahore",
+          intendedAccess: "Vehicle sales leads, customer KYC vault, quotations, and booking orders.",
+          demoPassword: "DemoPassword123!",
+        },
+      ],
+    },
+    {
+      id: "00000000-0000-0000-0000-000000000002",
+      name: "Apex Motors Dealership",
+      code: "PP-02",
+      city: "Karachi",
+      address: "Shahrah-e-Faisal Automotive Corridor",
+      accounts: [
+        {
+          userId: "00000000-0000-0000-0000-000000000020",
+          email: "khalid@apex.example",
+          fullName: "Khalid Mansoor",
+          roleCode: "director",
+          roleName: "Managing Director",
+          departmentCode: "DEP-ACC",
+          departmentName: "Accounts & Finance",
+          workshopId: "00000000-0000-0000-0000-000000000003",
+          workshopName: "Apex Motors Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000002",
+          dealershipName: "Apex Motors Dealership",
+          dealershipCode: "PP-02",
+          city: "Karachi",
+          intendedAccess: "Full administrative authority across all modules, approvals, and audit logs.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000021",
+          email: "farhan@apex.example",
+          fullName: "Farhan Saeed",
+          roleCode: "service_advisor",
+          roleName: "Service Advisor",
+          departmentCode: "DEP-MEC",
+          departmentName: "Mechanical Bay",
+          workshopId: "00000000-0000-0000-0000-000000000003",
+          workshopName: "Apex Motors Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000002",
+          dealershipName: "Apex Motors Dealership",
+          dealershipCode: "PP-02",
+          city: "Karachi",
+          intendedAccess: "Vehicle reception, customer bookings, job card creation, and estimates.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000022",
+          email: "hamza@apex.example",
+          fullName: "Hamza Abbasi",
+          roleCode: "technician",
+          roleName: "Technician",
+          departmentCode: "DEP-MEC",
+          departmentName: "Mechanical Bay",
+          workshopId: "00000000-0000-0000-0000-000000000003",
+          workshopName: "Apex Motors Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000002",
+          dealershipName: "Apex Motors Dealership",
+          dealershipCode: "PP-02",
+          city: "Karachi",
+          intendedAccess: "Mechanical bay job execution, task completion, and inspection checklist.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000023",
+          email: "rashid@apex.example",
+          fullName: "Rashid Minhas",
+          roleCode: "storekeeper",
+          roleName: "Storekeeper",
+          departmentCode: "DEP-PRT",
+          departmentName: "Spare Parts & Warehouse",
+          workshopId: "00000000-0000-0000-0000-000000000003",
+          workshopName: "Apex Motors Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000002",
+          dealershipName: "Apex Motors Dealership",
+          dealershipCode: "PP-02",
+          city: "Karachi",
+          intendedAccess: "Parts catalog, inventory stock counts, parts issues, and reorder alerts.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000024",
+          email: "sana@apex.example",
+          fullName: "Sana Mir",
+          roleCode: "cashier",
+          roleName: "Cashier",
+          departmentCode: "DEP-ACC",
+          departmentName: "Accounts & Finance",
+          workshopId: "00000000-0000-0000-0000-000000000003",
+          workshopName: "Apex Motors Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000002",
+          dealershipName: "Apex Motors Dealership",
+          dealershipCode: "PP-02",
+          city: "Karachi",
+          intendedAccess: "Customer payment collection, receipt voucher issuance, and cashier reconciliation.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000025",
+          email: "imran@apex.example",
+          fullName: "Imran Nazir",
+          roleCode: "accounts_manager",
+          roleName: "Accounts Manager",
+          departmentCode: "DEP-ACC",
+          departmentName: "Accounts & Finance",
+          workshopId: "00000000-0000-0000-0000-000000000003",
+          workshopName: "Apex Motors Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000002",
+          dealershipName: "Apex Motors Dealership",
+          dealershipCode: "PP-02",
+          city: "Karachi",
+          intendedAccess: "General ledger oversight, invoice/payment approvals, and expense management.",
+          demoPassword: "DemoPassword123!",
+        },
+        {
+          userId: "00000000-0000-0000-0000-000000000026",
+          email: "noman@apex.example",
+          fullName: "Noman Ijaz",
+          roleCode: "salesperson",
+          roleName: "Salesperson",
+          departmentCode: "DEP-SLS",
+          departmentName: "Showroom & Vehicle Sales",
+          workshopId: "00000000-0000-0000-0000-000000000003",
+          workshopName: "Apex Motors Workshop",
+          dealershipId: "00000000-0000-0000-0000-000000000002",
+          dealershipName: "Apex Motors Dealership",
+          dealershipCode: "PP-02",
+          city: "Karachi",
+          intendedAccess: "Vehicle sales leads, customer KYC vault, quotations, and booking orders.",
+          demoPassword: "DemoPassword123!",
+        },
+      ],
+    },
+  ],
+}

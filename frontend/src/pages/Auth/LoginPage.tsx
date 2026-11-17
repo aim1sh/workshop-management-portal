@@ -20,51 +20,18 @@ import {
   setStoredToken,
   setActiveDepartmentCode,
   setActiveWorkshopId,
+  BACKEND_API_URL,
 } from "../../api/client"
 import { Button } from "../../components/ui"
+import {
+  FALLBACK_DEMO_DATA,
+  type DemoAccount,
+  type DemoAccountsResponse,
+  type DemoBusiness,
+} from "../../data/fallbackDemoAccounts"
 
 interface LoginPageProps {
   onLoginSuccess?: (user: unknown) => void
-}
-
-interface DemoAccount {
-  userId: string
-  email: string
-  fullName: string
-  roleCode: string
-  roleName: string
-  departmentCode: string
-  departmentName: string
-  workshopId: string
-  workshopName: string
-  dealershipId: string
-  dealershipName: string
-  dealershipCode: string
-  city: string
-  intendedAccess: string
-  demoPassword?: string
-}
-
-interface DemoBusiness {
-  id: string
-  name: string
-  code: string
-  city: string
-  address: string
-  accounts: DemoAccount[]
-}
-
-interface DemoAccountsResponse {
-  enabled: boolean
-  message?: string
-  platformAdmin?: {
-    implemented: boolean
-    name: string
-    roleCode: string
-    description: string
-    accounts?: DemoAccount[]
-  }
-  businesses: DemoBusiness[]
 }
 
 export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
@@ -72,13 +39,14 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
   const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [demoData, setDemoData] = useState<DemoAccountsResponse | null>(null)
+  const [demoData, setDemoData] = useState<DemoAccountsResponse>(FALLBACK_DEMO_DATA)
+  const [backendOnline, setBackendOnline] = useState<boolean | null>(null)
   const [selectedTab, setSelectedTab] = useState<string>("PP-01")
   const [signingInEmail, setSigningInEmail] = useState<string | null>(null)
   const navigate = useNavigate()
 
   useEffect(() => {
-    // If explicitly disabled in env, skip fetch
+    // If explicitly disabled in env, skip fetch and disable
     if (import.meta.env.VITE_ENABLE_DEMO_ACCOUNTS === "false") {
       setDemoData({ enabled: false, businesses: [] })
       return
@@ -86,17 +54,19 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
 
     fetchBackendApi<DemoAccountsResponse>("auth/demo-accounts")
       .then((res) => {
-        if (res && res.enabled) {
+        if (res && res.enabled && res.businesses?.length > 0) {
           setDemoData(res)
-          if (res.businesses?.length > 0) {
+          setBackendOnline(true)
+          if (!selectedTab || selectedTab === "PP-01") {
             setSelectedTab(res.businesses[0].code)
           }
         } else {
-          setDemoData({ enabled: false, businesses: [] })
+          setBackendOnline(false)
         }
       })
       .catch(() => {
-        setDemoData({ enabled: false, businesses: [] })
+        // Keep FALLBACK_DEMO_DATA so the instant login section is never blank or missing
+        setBackendOnline(false)
       })
   }, [])
 
@@ -173,7 +143,18 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
       navigate("/")
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Authentication error."
-      setError(`Failed to sign in as ${account.roleName} (${account.email}): ${msg}`)
+      if (
+        msg.includes("Failed to fetch") ||
+        msg.includes("NetworkError") ||
+        msg.includes("Failed to load") ||
+        msg.includes("Load failed")
+      ) {
+        setError(
+          `Cannot connect to backend server at ${BACKEND_API_URL}. Please ensure the backend is running: cd backend && npm run migrate && npm run seed:demo && npm start`
+        )
+      } else {
+        setError(`Failed to sign in as ${account.roleName} (${account.email}): ${msg}`)
+      }
     } finally {
       setSigningInEmail(null)
     }
@@ -305,8 +286,22 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
                   Select any seeded role to immediately test tenant isolation and access control.
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#ee703d] bg-[#fff2e9] border border-[#f9d9c6] px-2.5 py-1 rounded-full self-start sm:self-auto">
-                <CheckCircle2 size={13} /> Local Dev & Demo Mode Active
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full self-start sm:self-auto ${
+                  backendOnline === false
+                    ? "text-amber-800 bg-amber-50 border border-amber-200"
+                    : "text-[#ee703d] bg-[#fff2e9] border border-[#f9d9c6]"
+                }`}
+              >
+                {backendOnline === false ? (
+                  <>
+                    <AlertCircle size={13} className="text-amber-600" /> Demo Mode (Backend Offline)
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={13} /> Local Dev & Demo Mode Active
+                  </>
+                )}
               </span>
             </div>
 
