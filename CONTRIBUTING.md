@@ -1,6 +1,10 @@
-# Contributing to Gateway Motors DMS (PitPerks)
+# Contributing to PitPerks
 
-Thank you for contributing! To keep the codebase stable and coordinate across frontend and backend streams effectively as we build out the Gateway Motors Faisalabad (Jetour Dealership) Dealer Management System, all contributors must follow this workflow.
+Thank you for contributing! PitPerks is an independently developed automotive operations and dealership management system. We use the external reference document *"Gateway Motors Faisalabad | Jetour Dealership — Dealer Management System Initial Software Requirements & Scope of Work"* as a feature reference to inspire high-value capabilities. Neither Gateway Motors nor Jetour is our client, product owner, deployment target, or product brand.
+
+Contributors implement approved PitPerks requirements and follow the PitPerks decision register. Treat source-document brand names, models, and locations as illustrative reference context.
+
+To keep the codebase stable and coordinate across frontend and backend streams effectively as we build out PitPerks, all contributors must follow this workflow.
 
 ---
 
@@ -8,7 +12,7 @@ Thank you for contributing! To keep the codebase stable and coordinate across fr
 
 - **Project Lead / Owner (`@aim1sh`)**:
   - Exclusively defines development priorities, approves requirements, and assigns tasks.
-  - Reviews and signs off on architectural and policy decisions (`DEC-01` through `DEC-10`).
+  - Reviews and signs off on PitPerks architectural and policy decisions (`DEC-00` through `DEC-10`).
   - Performs code review and merges all Pull Requests into `main`.
 - **Contributors**:
   - Work strictly from assigned GitHub issues. **Contributors do not assign themselves issues or decide requirements independently.**
@@ -24,16 +28,16 @@ Thank you for contributing! To keep the codebase stable and coordinate across fr
 Before claiming, branching, or beginning work on any task, contributors must review the following:
 
 1. **Check Requirements Traceability**:
-   - Locate the assigned requirement in [`docs/planning/gateway-dms-requirements-matrix.md`](docs/planning/gateway-dms-requirements-matrix.md).
-   - Understand the requirement type (`[CLIENT-EXPLICIT]`, `[TECHNICAL-NECESSITY]`, `[RECOMMENDATION]`, or `[PENDING-DECISION]`).
+   - Locate the assigned requirement in [`docs/planning/pitperks-dms-requirements-matrix.md`](docs/planning/pitperks-dms-requirements-matrix.md).
+   - Understand the requirement type (`[CLIENT-EXPLICIT]`, `[TECHNICAL-NECESSITY]`, `[RECOMMENDATION]`, or `[PENDING-DECISION]`) and how it maps to PitPerks.
 2. **Review Work Package Specification**:
-   - Inspect the corresponding work package in [`docs/planning/gateway-dms-wbs.md`](docs/planning/gateway-dms-wbs.md).
+   - Inspect the corresponding work package in [`docs/planning/pitperks-dms-wbs.md`](docs/planning/pitperks-dms-wbs.md).
    - Review frontend forms, backend endpoints, database schema changes, RBAC roles, and verification criteria.
 3. **Verify Decision Blockers**:
-   - Check [`docs/planning/gateway-dms-decisions-and-risks.md`](docs/planning/gateway-dms-decisions-and-risks.md).
+   - Check [`docs/planning/pitperks-dms-decisions-and-risks.md`](docs/planning/pitperks-dms-decisions-and-risks.md).
    - If your assigned task depends on an unresolved decision (`DEC-01` to `DEC-10` with status *Pending Approval*), **you must identify that blocker in the issue and seek explicit sign-off from `@aim1sh` before locking in an architectural choice**.
 4. **Review Acceptance Scenario**:
-   - Inspect the matching test scenario in [`docs/planning/gateway-dms-acceptance-checklist.md`](docs/planning/gateway-dms-acceptance-checklist.md).
+   - Inspect the matching test scenario in [`docs/planning/pitperks-dms-acceptance-checklist.md`](docs/planning/pitperks-dms-acceptance-checklist.md).
    - Ensure you understand both positive flows and negative security/validation edge cases.
 
 ---
@@ -130,7 +134,7 @@ Every Pull Request must include:
    - Terminal output of passing automated tests (`npm test`, `npm run test:backend`).
    - For UI changes, attach **Before & After screenshots** or screen recordings across desktop (1280px+) and mobile (375px) viewports.
    - Note keyboard navigation testing (`Tab`, `Enter`, `Esc`).
-6. **Decision Status**: If the task touches any decision in `docs/planning/gateway-dms-decisions-and-risks.md`, state the sign-off status.
+6. **Decision Status**: If the task touches any decision in `docs/planning/pitperks-dms-decisions-and-risks.md`, state the sign-off status.
 
 > [!CAUTION] Merge Authority
 > Only `@aim1sh` reviews and merges Pull Requests into `main`. Do not merge your own PRs.

@@ -1,37 +1,37 @@
-# PitPerks Workshop Management Portal
-## Gateway Motors Faisalabad (Jetour Dealership) — Dealer Management System (DMS)
+# PitPerks Management System
 
-PitPerks is evolving from an independent auto repair workshop management tool into an enterprise-grade **3S Dealer Management System (DMS)** tailored for **Gateway Motors Faisalabad (Authorized 3S Dealership: Jetour Pakistan)**.
+PitPerks is an independently developed automotive operations and dealership management platform designed for service centers, body shops, spare parts operations, and automotive dealerships.
 
 ---
 
-### 🚀 Scope Evolution Notice: Current Implementation vs. Planned Scope
+### 🚀 Product Scope & Architecture Evolution
 
-> [!IMPORTANT] Dealership Scope Expansion Baseline
-> The repository is actively transitioning from a single-workshop management portal into a comprehensive 3S Dealer Management System covering **Vehicle Sales**, **Mechanical Workshop Service**, **Body & Paint (B&P)**, **Spare Parts Inventory**, **Accounts & Finance**, integrated **Cashier Management**, and **Director Reporting**.
+> [!IMPORTANT] Independent Product Identity & Feature Baseline
+> **PitPerks is our own independent management system.** The external document *"Gateway Motors Faisalabad | Jetour Dealership — Dealer Management System Initial Software Requirements & Scope of Work"* is utilized strictly as a domain reference for high-value dealership features and operational workflows. Neither Gateway Motors nor Jetour is our client, product owner, deployment target, or product brand.
 >
+> PitPerks is evolving from an independent workshop tool into a comprehensive, multi-department **Automotive Dealership Management System (DMS)** covering:
+> 1. **Vehicle Sales Management**: Lead capture CRM, test-drive scheduling, commercial vehicle inventory by VIN/Engine number, sales booking orders, milestone payments, and sales tax invoices.
+> 2. **Mechanical Workshop Service**: Rapid vehicle intake (<90s), customizable periodic maintenance packages, technician bay allocation, job cards, QC inspection checklists, and gate pass dispatch.
+> 3. **Body & Paint (B&P)**: Isolated collision repair workflow, 2D vehicle damage marking canvas, insurance claim tracking, surveyor approvals, paint material dispensing, and dual split billing.
+> 4. **Spare Parts & Inventory**: Multi-make parts master catalog, multi-warehouse bin storage, supplier purchase orders, Goods Receipt Notes (GRN) with Weighted Average Costing (WAC).
+> 5. **Accounts, Finance & Integrated Cashier**: Double-entry General Ledger, configurable Chart of Accounts, cashier shift opening/closing, multi-instrument receipting, controlled reversals, and daily cash reconciliation.
+> 6. **Executive Director Dashboard**: Unified cross-department business intelligence, real-time KPI monitoring, transactional drill-downs, and exportable financial statements.
+>
+> **Current Implementation vs. Planned Scope**:
 > - **Current Implementation**: A functional single-workshop portal providing booking intake, basic technician assignment, generic work orders, parts inventory catalog, customer directories, and simple invoicing.
-> - **Planned Scope**: A fully departmentalized 3S DMS featuring granular 7-action RBAC, immutable tamper-proof audit trails, double-entry General Ledger, insurance split billing, multi-store WAC inventory, and commercial vehicle allocation by VIN.
-
-#### Key Planned Functional Domains
-1. **Vehicle Sales Management**: Lead capture CRM, test drives, commercial vehicle stock tracking by VIN/Engine number, sales booking orders, deposit tracking, and sales tax invoices.
-2. **Mechanical Workshop Service**: Rapid vehicle intake (<90s), Jetour periodic maintenance packages, technician bay allocation, job cards, QC checklists, and gate pass release.
-3. **Body & Paint (B&P)**: Isolated collision repair workflow, 2D damage marking diagramming, insurance case tracking, surveyor approvals, and dual split billing.
-4. **Spare Parts & Inventory**: Jetour parts master catalog, multi-warehouse bin storage, purchase orders, Goods Receipt Notes (GRN) with Weighted Average Costing (WAC).
-5. **Accounts, Finance & Integrated Cashier**: Double-entry General Ledger, Chart of Accounts, cashier shift opening/closing, multi-instrument receipting, controlled reversals, and daily cash reconciliation.
-6. **Director Executive Dashboard**: Unified dealership-wide BI, real-time KPI monitoring, transactional drill-downs, and exportable financial statements.
+> - **Planned Scope**: A fully departmentalized DMS featuring granular 7-action RBAC, immutable tamper-proof audit trails, double-entry General Ledger, insurance split billing, multi-store WAC inventory, and commercial vehicle allocation by VIN.
 
 ---
 
-### 📚 Contributor Reading Order & DMS Planning Documents
+### 📚 Contributor Reading Order & Planning Baseline
 
 All contributors must review the planning baseline before claiming or implementing tasks. Read the planning documents in this recommended order:
 
-1. [`docs/planning/gateway-dms-requirements-matrix.md`](docs/planning/gateway-dms-requirements-matrix.md) — **Requirements Traceability Matrix**: Complete inventory of all 14 spec sections and 146 testable requirements with stable IDs, classified into client requirements, technical necessities, recommendations, and decisions.
-2. [`docs/planning/gateway-dms-decisions-and-risks.md`](docs/planning/gateway-dms-decisions-and-risks.md) — **Decision Register & Risk Matrix**: The 10 architectural and policy decisions (`DEC-01` through `DEC-10`) awaiting owner sign-off, mapping which WBS tasks are currently blocked.
-3. [`docs/planning/gateway-dms-implementation-plan.md`](docs/planning/gateway-dms-implementation-plan.md) — **Phased Implementation Plan**: 8-phase development roadmap (Phases 0–7) defining cross-departmental contracts, sequence diagrams, state machines, and effort assumptions.
-4. [`docs/planning/gateway-dms-wbs.md`](docs/planning/gateway-dms-wbs.md) — **Work Breakdown Structure (WBS)**: Assignable work packages across Areas A through K with atomic task checklists, database schemas, API contracts, and verification commands.
-5. [`docs/planning/gateway-dms-acceptance-checklist.md`](docs/planning/gateway-dms-acceptance-checklist.md) — **Client Acceptance Checklist**: Step-by-step verification procedures and synthetic test fixtures for all 8 formal client acceptance demonstration scenarios.
+1. [`docs/planning/pitperks-dms-requirements-matrix.md`](docs/planning/pitperks-dms-requirements-matrix.md) — **Requirements Traceability Matrix**: Complete inventory of 146 testable requirements mapped to source sections, departments, roles, acceptance conditions, and delivery phases.
+2. [`docs/planning/pitperks-dms-decisions-and-risks.md`](docs/planning/pitperks-dms-decisions-and-risks.md) — **Decision Register & Risk Matrix**: Product identity decisions and architectural/policy decisions (`DEC-00` through `DEC-10`) with blocked WBS tasks and risk mitigations.
+3. [`docs/planning/pitperks-dms-implementation-plan.md`](docs/planning/pitperks-dms-implementation-plan.md) — **Phased Implementation Plan**: 8-phase PitPerks development roadmap (Phases 0–7) defining cross-departmental contracts, sequence diagrams, state machines, and effort assumptions.
+4. [`docs/planning/pitperks-dms-wbs.md`](docs/planning/pitperks-dms-wbs.md) — **Work Breakdown Structure (WBS)**: Assignable PitPerks work packages across Areas A through K with atomic task checklists, database schemas, API contracts, and verification commands.
+5. [`docs/planning/pitperks-dms-acceptance-checklist.md`](docs/planning/pitperks-dms-acceptance-checklist.md) — **Release Acceptance Checklist**: Step-by-step verification procedures and synthetic test fixtures for all 8 end-to-end operational scenarios.
 
 - **Product Blueprint & HCI Review**: [`docs/product/pitperks-product-design-review.md`](docs/product/pitperks-product-design-review.md)
 - **Launch Readiness & Backlog Roadmap**: [Issue #25](https://github.com/aim1sh/workshop-management-portal/issues/25)
