@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { query, withTransaction } from '../../shared/db.js';
 import { BusinessRuleError, NotFoundError, ValidationError } from '../../shared/errors.js';
 import { logAudit } from '../../middleware/audit.js';
-import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID } from '../../middleware/auth.js';
+import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
 
 const router = Router();
 
@@ -43,7 +43,7 @@ function formatBooking(row) {
 }
 
 // GET /api/bookings
-router.get('/', async (req, res, next) => {
+router.get('/', requirePermission('bookings', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { status, date, search } = req.query;
@@ -108,7 +108,7 @@ router.get('/', async (req, res, next) => {
 });
 
 // POST /api/bookings
-router.post('/', async (req, res, next) => {
+router.post('/', requirePermission('bookings', 'create'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
@@ -244,7 +244,7 @@ router.post('/', async (req, res, next) => {
 });
 
 // PATCH /api/bookings/:id
-router.patch('/:id', async (req, res, next) => {
+router.patch('/:id', requirePermission('bookings', 'edit'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
@@ -283,6 +283,29 @@ router.patch('/:id', async (req, res, next) => {
     }
 
     res.json({ success: true, id, status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/bookings/:id
+router.delete('/:id', requirePermission('bookings', 'delete'), async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const actorId = req.user?.id || DEFAULT_USER_ID;
+    const { id } = req.params;
+
+    const { rows } = await query(
+      `DELETE FROM bookings WHERE workshop_id = $1 AND (id::text = $2 OR id = $2::uuid) RETURNING id`,
+      [workshopId, id]
+    );
+
+    if (rows.length === 0) {
+      throw new NotFoundError('Booking');
+    }
+
+    await logAudit(workshopId, actorId, 'DELETE_BOOKING', 'booking', rows[0].id, { deletedId: id });
+    res.json({ success: true, message: 'Booking deleted successfully' });
   } catch (err) {
     next(err);
   }

@@ -2,12 +2,12 @@ import { Router } from 'express';
 import { query, withTransaction } from '../../shared/db.js';
 import { BusinessRuleError, NotFoundError, ValidationError } from '../../shared/errors.js';
 import { logAudit } from '../../middleware/audit.js';
-import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID } from '../../middleware/auth.js';
+import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
 
 const router = Router();
 
 // GET /api/parts
-router.get('/', async (req, res, next) => {
+router.get('/', requirePermission('inventory', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await query(
@@ -46,7 +46,7 @@ router.get('/', async (req, res, next) => {
 });
 
 // POST /api/parts/:id/movements (Transactional stock issue/return/adjustment)
-router.post('/:id/movements', async (req, res, next) => {
+router.post('/:id/movements', requirePermission('inventory', 'edit'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;

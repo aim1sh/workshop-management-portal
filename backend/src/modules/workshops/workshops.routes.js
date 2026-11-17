@@ -65,15 +65,23 @@ router.get('/overview', async (req, res, next) => {
     );
 
     // 3. Financial receivables
-    const { rows: finRows } = await query(
-      `SELECT 
-         COALESCE(SUM(total), 0) as total_invoiced,
-         COALESCE(SUM(amount_paid), 0) as total_collected,
-         COALESCE(SUM(total - amount_paid), 0) as balance_due
-       FROM invoices 
-       WHERE workshop_id = $1 AND status != 'voided'`,
-      [workshopId]
-    );
+    const canViewFinancials = req.membership?.isSuper || 
+                              req.membership?.isPlatformAdmin ||
+                              req.membership?.actions?.invoices?.view === true || 
+                              req.membership?.actions?.reports?.view === true;
+    let outstandingBalance = 0;
+    if (canViewFinancials) {
+      const { rows: finRows } = await query(
+        `SELECT 
+           COALESCE(SUM(total), 0) as total_invoiced,
+           COALESCE(SUM(amount_paid), 0) as total_collected,
+           COALESCE(SUM(total - amount_paid), 0) as balance_due
+         FROM invoices 
+         WHERE workshop_id = $1 AND status != 'voided'`,
+        [workshopId]
+      );
+      outstandingBalance = Number(finRows[0]?.balance_due || 0);
+    }
 
     // 4. Technicians and active job counts
     const { rows: techRows } = await query(
@@ -98,7 +106,7 @@ router.get('/overview', async (req, res, next) => {
       vehiclesInWorkshop: parseInt(woRows[0]?.in_workshop || 0, 10),
       activeWorkOrders: parseInt(woRows[0]?.active || 0, 10),
       awaitingApproval: parseInt(woRows[0]?.awaiting_approval || 0, 10),
-      outstandingBalance: Number(finRows[0]?.balance_due || 0),
+      outstandingBalance,
     };
 
     res.json({

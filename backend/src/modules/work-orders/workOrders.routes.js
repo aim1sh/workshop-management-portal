@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { query, withTransaction } from '../../shared/db.js';
 import { BusinessRuleError, NotFoundError, ValidationError } from '../../shared/errors.js';
 import { logAudit } from '../../middleware/audit.js';
-import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID } from '../../middleware/auth.js';
+import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
+import { getNextSequence } from '../../shared/sequence.js';
 
 const router = Router();
 
@@ -51,7 +52,7 @@ function formatWorkOrder(row, index = 0) {
 }
 
 // GET /api/work-orders
-router.get('/', async (req, res, next) => {
+router.get('/', requirePermission('work_orders', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { status, search } = req.query;
@@ -83,6 +84,12 @@ router.get('/', async (req, res, next) => {
     `;
     const params = [workshopId];
 
+    // If technician role, restrict to assigned jobs
+    if (req.membership && (req.membership.roleCode === 'technician' || req.membership.role === 'technician') && req.user?.id) {
+      params.push(req.user.id);
+      sql += ` AND wo.technician_id = $${params.length}`;
+    }
+
     if (status) {
       const dbStatus = FRONTEND_TO_DB_STATUS[status.toLowerCase()] || status.toLowerCase().replace(/[\s-]/g, '_');
       params.push(dbStatus);
@@ -106,7 +113,7 @@ router.get('/', async (req, res, next) => {
 });
 
 // GET /api/work-orders/:id
-router.get('/:id', async (req, res, next) => {
+router.get('/:id', requirePermission('work_orders', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { id } = req.params;
@@ -161,7 +168,7 @@ router.get('/:id', async (req, res, next) => {
 });
 
 // POST /api/work-orders
-router.post('/', async (req, res, next) => {
+router.post('/', requirePermission('work_orders', 'create'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
@@ -246,8 +253,16 @@ router.post('/', async (req, res, next) => {
         [woId, actorId]
       );
 
+      const sequenceRef = await getNextSequence({
+        dealershipId: req.dealershipId || workshopId,
+        departmentCode: req.departmentCode || 'DEP-MEC',
+        documentType: 'job_card',
+        fiscalYear: 2026,
+        client,
+      });
+
       return {
-        id: `WO-${2045 + Math.floor(Math.random() * 100)}`,
+        id: sequenceRef,
         dbId: woId,
         customer,
         vehicle: vehicle || 'Unknown Vehicle',
@@ -270,7 +285,7 @@ router.post('/', async (req, res, next) => {
 });
 
 // POST /api/work-orders/:id/transitions (State machine transitions)
-router.post('/:id/transitions', async (req, res, next) => {
+router.post('/:id/transitions', requirePermission('work_orders', 'edit'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
@@ -285,7 +300,7 @@ router.post('/:id/transitions', async (req, res, next) => {
 
     // Retrieve current status
     const { rows: currentRows } = await query(
-      `SELECT id, status FROM work_orders WHERE workshop_id = $1 AND (id::text = $2 OR id = $2::uuid) LIMIT 1`,
+      `SELECT id, status, technician_id FROM work_orders WHERE workshop_id = $1 AND (id::text = $2 OR id = $2::uuid) LIMIT 1`,
       [workshopId, id]
     );
 
@@ -294,6 +309,10 @@ router.post('/:id/transitions', async (req, res, next) => {
     }
 
     const current = currentRows[0];
+    const isTech = req.membership && (req.membership.roleCode === 'technician' || req.membership.role === 'technician');
+    if (isTech && current.technician_id && current.technician_id !== actorId) {
+      throw new ForbiddenError('Technicians can only update work orders assigned to them.');
+    }
     const prevStatus = current.status;
 
     // Validate state machine rules

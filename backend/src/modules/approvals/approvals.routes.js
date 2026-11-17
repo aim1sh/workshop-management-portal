@@ -1,0 +1,160 @@
+import { Router } from 'express';
+import { query } from '../../shared/db.js';
+import { requestApproval, decideApproval } from '../../shared/approvalEngine.js';
+import { DEFAULT_WORKSHOP_ID, requirePermission } from '../../middleware/auth.js';
+
+const router = Router();
+
+// GET /api/approvals - List approval requests with filtering
+router.get('/', requirePermission('approvals', 'view'), async (req, res, next) => {
+  try {
+    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const { department, status, category } = req.query;
+
+    let sql = `
+      SELECT 
+        a.id,
+        a.dealership_id,
+        a.department_code,
+        a.approval_category,
+        a.reference_type,
+        a.reference_id,
+        a.requested_by,
+        u_req.full_name as requester_name,
+        u_req.email as requester_email,
+        a.requested_amount,
+        a.details_json,
+        a.status,
+        a.decided_by,
+        u_dec.full_name as decider_name,
+        a.decided_at,
+        a.decision_reason,
+        a.created_at,
+        a.updated_at
+      FROM approval_requests a
+      JOIN users u_req ON u_req.id = a.requested_by
+      LEFT JOIN users u_dec ON u_dec.id = a.decided_by
+      WHERE a.dealership_id = $1
+    `;
+    const params = [dealershipId];
+
+    if (department) {
+      params.push(department);
+      sql += ` AND a.department_code = $${params.length}`;
+    }
+
+    if (status) {
+      params.push(status);
+      sql += ` AND a.status = $${params.length}`;
+    }
+
+    if (category) {
+      params.push(category);
+      sql += ` AND a.approval_category = $${params.length}`;
+    }
+
+    sql += ` ORDER BY a.created_at DESC`;
+
+    const { rows } = await query(sql, params);
+    res.json({ total: rows.length, items: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/approvals/:id - Get single approval request
+router.get('/:id', requirePermission('approvals', 'view'), async (req, res, next) => {
+  try {
+    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const { id } = req.params;
+
+    const { rows } = await query(
+      `SELECT 
+        a.*,
+        u_req.full_name as requester_name,
+        u_dec.full_name as decider_name
+      FROM approval_requests a
+      JOIN users u_req ON u_req.id = a.requested_by
+      LEFT JOIN users u_dec ON u_dec.id = a.decided_by
+      WHERE a.id = $1 AND a.dealership_id = $2`,
+      [id, dealershipId]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Approval request not found.' });
+    }
+
+    res.json(rows[0]);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/approvals - Submit an approval request
+router.post('/', requirePermission('approvals', 'create'), async (req, res, next) => {
+  try {
+    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const departmentCode = req.body.departmentCode || req.departmentCode || req.membership?.department_code || 'DEP-MEC';
+    const { category, referenceType, referenceId, amount, details } = req.body;
+
+    const created = await requestApproval({
+      dealershipId,
+      departmentCode,
+      approvalCategory: category,
+      referenceType,
+      referenceId,
+      requestedBy: req.user?.id,
+      requestedAmount: amount || 0,
+      detailsJson: details || {},
+    });
+
+    res.status(201).json(created);
+  } catch (err) {
+    if (err.status) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    next(err);
+  }
+});
+
+// POST /api/approvals/:id/decide - Decide an approval request (anti-self-approval enforced)
+router.post('/:id/decide', requirePermission('approvals', 'approve'), async (req, res, next) => {
+  try {
+    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const { id } = req.params;
+    const { decision, reason } = req.body;
+    const userId = req.user?.id;
+    const userRole = req.membership?.role;
+
+    // Check approval privileges: must be director, owner, manager, or role with can_approve
+    const isSuper = ['owner', 'director'].includes(userRole);
+    const isManager = ['sales_manager', 'service_manager', 'parts_manager', 'accounts_manager', 'general_manager'].includes(userRole);
+    const hasApproveAction = req.membership?.actions?.invoices?.approve || 
+                             req.membership?.actions?.work_orders?.approve || 
+                             req.membership?.actions?.parts?.approve;
+
+    if (!isSuper && !isManager && !hasApproveAction) {
+      return res.status(403).json({
+        error: 'Forbidden: You do not possess approval authorization for operational requests.',
+      });
+    }
+
+    const updated = await decideApproval({
+      approvalId: id,
+      decidedBy: userId,
+      decision,
+      reason,
+      dealershipId,
+    });
+
+    res.json(updated);
+  } catch (err) {
+    if (err.status) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    next(err);
+  }
+});
+
+export default router;
+

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { query } from '../../shared/db.js';
-import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID } from '../../middleware/auth.js';
+import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
 
 const router = Router();
 
@@ -89,7 +89,7 @@ router.get('/reviews', async (req, res, next) => {
 });
 
 // GET /api/expenses
-router.get('/expenses', async (req, res, next) => {
+router.get('/expenses', requirePermission('expenses', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await query(
@@ -116,7 +116,7 @@ router.get('/expenses', async (req, res, next) => {
 });
 
 // POST /api/expenses
-router.post('/expenses', async (req, res, next) => {
+router.post('/expenses', requirePermission('expenses', 'create'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
