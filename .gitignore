@@ -52,8 +52,12 @@ playwright/.cache/
 .tmp-*
 .cache/
 .claude-replay.*
+storage/vault/
+dogfood-output/
+skills-lock.json
 
 # Platform-managed agent/Figma state, not project source
 /.figma/design-context/
 /.plugins/
 /.opencode-skills/
+.agents/
