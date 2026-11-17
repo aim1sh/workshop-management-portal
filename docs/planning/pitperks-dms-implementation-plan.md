@@ -125,6 +125,8 @@ flowchart TD
 
 ### Phase 0: Organization Hierarchy, Access Control, Confidentiality & Audit Foundation
 
+> 📄 **Active Phase Checklist & Specification**: See [`pitperks-phase-0-implementation-plan.md`](pitperks-phase-0-implementation-plan.md) for atomic checklists, technical schemas, API contracts, and PR delivery packages.
+
 - **Objective**: Establish PitPerks multi-department organization structure (Sales, Mechanical Workshop, Body & Paint, Spare Parts, Accounts & Finance), eliminate development security bypasses, enforce strict 7-action RBAC, build encrypted document vault, and activate immutable audit logging.
 - **Included Requirements**: `REQ-STR-01` to `REQ-STR-06`, `REQ-RBAC-01` to `REQ-RBAC-13`, `REQ-AUD-01` to `REQ-AUD-05`, `REQ-SEC-01` to `REQ-SEC-04`, `REQ-APP-08`, `REQ-APP-09`, `REQ-ADM-01`.
 - **WBS Packages**: `WBS-A.1.1`, `WBS-A.1.2`, `WBS-A.2.1`, `WBS-B.1.1`, `WBS-B.2.1`, `WBS-B.3.1`, `WBS-I.1.1`.
