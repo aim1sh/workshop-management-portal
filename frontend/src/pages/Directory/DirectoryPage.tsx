@@ -33,7 +33,12 @@ export function DirectoryPage({
   const [adding, setAdding] = useState(false)
   const [selected, setSelected] = useState<Row | null>(null)
 
-  const rows = config.rows
+  const configRows = config?.rows || []
+  const columns = config?.columns || []
+  const action = config?.action || "Add"
+  const description = config?.description || ""
+
+  const rows = configRows
     .filter(
       (r) =>
         (!status || r.Status === status) &&
@@ -48,7 +53,7 @@ export function DirectoryPage({
     )
 
   const statuses = Array.from(
-    new Set(config.rows.map((r) => r.Status).filter(Boolean)),
+    new Set(configRows.map((r) => r.Status).filter(Boolean)),
   ).map(String)
 
   const paged = rows.slice((page - 1) * 8, page * 8)
@@ -56,15 +61,17 @@ export function DirectoryPage({
 
   return (
     <>
-      <PageHeading title={name} description={config.description}>
+      <PageHeading title={name} description={description}>
         <Button onClick={() => notify("CSV export generated.")}>
           <Download size={16} />
           Export CSV
         </Button>
-        <Button variant="primary" onClick={() => setAdding(true)}>
-          <Plus size={17} />
-          {config.action}
-        </Button>
+        {action && (
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            <Plus size={17} />
+            {action}
+          </Button>
+        )}
       </PageHeading>
       <div className="card">
         <FilterBar
@@ -78,7 +85,7 @@ export function DirectoryPage({
           <table>
             <thead>
               <tr>
-                {config.columns.map((c) => (
+                {columns.map((c) => (
                   <th
                     key={c}
                     onClick={() => {
@@ -104,7 +111,7 @@ export function DirectoryPage({
                   className="interactive-row"
                   onClick={() => setSelected(row)}
                 >
-                  {config.columns.map((col) => (
+                  {columns.map((col) => (
                     <td key={col}>
                       {col === "Status" ? (
                         <Badge>{row[col]}</Badge>
@@ -117,7 +124,7 @@ export function DirectoryPage({
               ))}
               {paged.length === 0 && (
                 <tr>
-                  <td colSpan={config.columns.length} className="empty-cell">
+                  <td colSpan={Math.max(1, columns.length)} className="empty-cell">
                     No matching records found.
                   </td>
                 </tr>
@@ -154,14 +161,14 @@ export function DirectoryPage({
       </div>
 
       {adding && (
-        <Modal title={config.action} onClose={() => setAdding(false)}>
+        <Modal title={action} onClose={() => setAdding(false)}>
           <form
             className="form"
             onSubmit={(e) => {
               e.preventDefault()
               const fd = new FormData(e.currentTarget)
               const newRow: Row = {}
-              config.columns.forEach((c) => {
+              columns.forEach((c) => {
                 newRow[c] = String(fd.get(c) || "")
               })
               onAdd(newRow)
@@ -172,7 +179,7 @@ export function DirectoryPage({
               Add a record to this illustrative workspace session.
             </p>
             <div className="form-grid">
-              {config.columns.map((c) => (
+              {columns.map((c) => (
                 <label key={c}>
                   {c}
                   <input name={c} required placeholder={`Enter ${c}`} />
@@ -195,7 +202,7 @@ export function DirectoryPage({
         <Modal title={`${name} details`} onClose={() => setSelected(null)}>
           <div className="form">
             <div className="detail-grid">
-              {config.columns.map((c) => (
+              {columns.map((c) => (
                 <div key={c}>
                   <small>{c}</small>
                   <strong>{String(selected[c] ?? "-")}</strong>

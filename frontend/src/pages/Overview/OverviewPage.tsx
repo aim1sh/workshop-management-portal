@@ -68,9 +68,9 @@ export function Revenue({
           </small>
           <h3>
             <span>PKR</span>
-            {(view === "Collected"
+            {((view === "Collected"
               ? finance.collected
-              : finance.invoiced
+              : finance.invoiced) ?? 0
             ).toLocaleString("en-PK")}
           </h3>
         </div>
@@ -139,12 +139,14 @@ export function OverviewPage({
   invoices,
   open,
   technicians = [],
+  userName,
 }: {
   bookings: Booking[]
   jobs: Job[]
   invoices: Row[]
   open: (name: string) => void
   technicians?: string[]
+  userName?: string
 }) {
   const [range, setRange] = useState("Today")
   const finance = financeSummary(invoices)
@@ -245,7 +247,7 @@ export function OverviewPage({
     },
     {
       label: "Outstanding balance",
-      value: finance.outstanding.toLocaleString("en-PK"),
+      value: (finance.outstanding ?? 0).toLocaleString("en-PK"),
       icon: "balance",
       sub: "PKR · unpaid issued invoices",
       tone: "red",
@@ -264,7 +266,7 @@ export function OverviewPage({
         </span>
       </div>
       <PageHeading
-        title="Good morning, Hassan"
+        title={`Good morning, ${userName || "Hassan"}`}
         description="Here's what's happening at AutoCare Workshop today."
       >
         <Link to="/work-orders/new">

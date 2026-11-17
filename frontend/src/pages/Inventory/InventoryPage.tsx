@@ -6,14 +6,14 @@ export function InventoryPage({
   onAdd,
   notify,
 }: {
-  config: typeof directories.inventory
+  config: typeof directories.parts
   onAdd: (r: Row) => void
   notify: (s: string) => void
 }) {
   return (
     <DirectoryPage
       name="Inventory & Parts"
-      section="inventory"
+      section="parts"
       config={config}
       onAdd={onAdd}
       notify={notify}
