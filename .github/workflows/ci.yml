@@ -58,9 +58,13 @@ jobs:
         run: |
           cp backend/.env.example backend/.env
           sed -i 's|postgresql://.*@localhost:5432/pitperks_dev|postgresql://pitperks_admin:postgres_password@localhost:5432/pitperks_dev|g' backend/.env
+          sed -i 's|TEST_DATABASE_URL=.*|TEST_DATABASE_URL=postgresql://pitperks_admin:postgres_password@localhost:5432/pitperks_test|g' backend/.env
+          sed -i 's|TEST_MIGRATION_DATABASE_URL=.*|TEST_MIGRATION_DATABASE_URL=postgresql://pitperks_admin:postgres_password@localhost:5432/pitperks_test|g' backend/.env
           cd backend
+          node -e "const { Client } = require('pg'); const c = new Client('postgresql://pitperks_admin:postgres_password@localhost:5432/pitperks_dev'); c.connect().then(() => c.query('CREATE DATABASE pitperks_test;')).then(() => console.log('[CI] Created pitperks_test database')).catch(e => console.log('[CI] Database notice:', e.message)).finally(() => c.end());"
           npm run migrate
           npm run seed
+          npm run seed:demo
 
       - name: Run backend integration tests
         run: |
@@ -68,5 +72,5 @@ jobs:
           node src/server.js &
           SERVER_PID=$!
           sleep 3
-          npm test
+          npm run test:all
           kill $SERVER_PID
