@@ -107,16 +107,21 @@ async function seed() {
 
     // 3. Memberships
     const memberships = [
-      [IDS.owner,   'owner'],
-      [IDS.tech_ali,'technician'],
-      [IDS.tech_usman,'technician'],
-      [IDS.tech_hassan,'technician'],
+      [IDS.owner,       'owner',      '00000000-0000-0000-0000-000000000101', 'DEP-ACC'],
+      [IDS.tech_ali,    'technician', '00000000-0000-0000-0000-000000000103', 'DEP-MEC'],
+      [IDS.tech_usman,  'technician', '00000000-0000-0000-0000-000000000103', 'DEP-MEC'],
+      [IDS.tech_hassan, 'technician', '00000000-0000-0000-0000-000000000103', 'DEP-MEC'],
     ];
-    for (const [userId, role] of memberships) {
+    for (const [userId, role, roleId, deptCode] of memberships) {
       await client.query(`
-        INSERT INTO workshop_memberships (workshop_id, user_id, role, joined_at)
-        VALUES ($1,$2,$3,NOW()) ON CONFLICT (workshop_id, user_id) DO NOTHING
-      `, [IDS.workshop, userId, role]);
+        INSERT INTO workshop_memberships (workshop_id, user_id, role, role_id, department_code, permissions, joined_at)
+        VALUES ($1, $2, $3, $4, $5, CASE WHEN $3 IN ('owner', 'director') THEN '{"*"}'::text[] ELSE '{}'::text[] END, NOW())
+        ON CONFLICT (workshop_id, user_id) DO UPDATE 
+        SET role = EXCLUDED.role,
+            role_id = EXCLUDED.role_id,
+            department_code = EXCLUDED.department_code,
+            permissions = EXCLUDED.permissions
+      `, [IDS.workshop, userId, role, roleId, deptCode]);
     }
 
     // 4. Service category
