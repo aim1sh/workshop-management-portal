@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../../shared/db.js';
-import { BusinessRuleError, NotFoundError, ValidationError } from '../../shared/errors.js';
+import { BusinessRuleError, NotFoundError, ValidationError, ForbiddenError } from '../../shared/errors.js';
 import { logAudit } from '../../middleware/audit.js';
 import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
 import { getNextSequence } from '../../shared/sequence.js';
+import { requestApproval } from '../../shared/approvalEngine.js';
 
 const router = Router();
 
@@ -105,6 +106,53 @@ router.get('/', requirePermission('work_orders', 'view'), async (req, res, next)
 
     const { rows } = await query(sql, params);
     const items = rows.map((r, i) => formatWorkOrder(r, i));
+
+    res.json({ total: items.length, items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/work-orders/deleted-history - Audit trail of deleted work orders
+router.get('/deleted-history', async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const { rows } = await query(
+      `SELECT 
+         id,
+         entity_id,
+         user_id,
+         before_state,
+         metadata,
+         created_at
+       FROM audit_log
+       WHERE (workshop_id = $1 OR dealership_id = $1)
+         AND action = 'WORK_ORDER_DELETED'
+       ORDER BY created_at DESC
+       LIMIT 100`,
+      [workshopId]
+    );
+
+    const items = rows.map((r) => {
+      const before = typeof r.before_state === 'string' ? JSON.parse(r.before_state) : (r.before_state || {});
+      const meta = typeof r.metadata === 'string' ? JSON.parse(r.metadata) : (r.metadata || {});
+      return {
+        id: r.id,
+        workOrderId: r.entity_id,
+        reference: before.reference || meta.reference || 'WO-DELETED',
+        customer: before.customer || 'Customer',
+        vehicle: before.vehicle || 'Vehicle',
+        plate: before.plate || '',
+        service: before.service || '',
+        technician: before.technician || 'Unassigned',
+        amount: before.amount || 0,
+        status: before.status || 'deleted',
+        reason: meta.reason || 'No deletion reason recorded',
+        deletedBy: meta.deleted_by_name || 'Staff Member',
+        deletedByRole: meta.deleted_by_role || 'Staff',
+        deletedAt: meta.deleted_at || r.created_at,
+      };
+    });
 
     res.json({ total: items.length, items });
   } catch (err) {
@@ -365,7 +413,7 @@ router.patch('/:id', async (req, res, next) => {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
     const { id } = req.params;
-    const { status, technician, priority, notes } = req.body;
+    const { status, technician, priority, notes, service, customer, plate, due, amount } = req.body;
 
     const { rows: all } = await query(
       `SELECT id, status FROM work_orders WHERE workshop_id = $1 ORDER BY created_at DESC`,
@@ -379,6 +427,53 @@ router.patch('/:id', async (req, res, next) => {
       else if (all.length > 0) targetId = all[0].id;
     }
 
+    const userRole = (
+      req.headers['x-user-role'] ||
+      req.membership?.roleCode ||
+      req.membership?.role ||
+      req.user?.role ||
+      ''
+    ).toLowerCase();
+    const isTech = userRole === 'technician';
+
+    // Technicians cannot directly mutate work orders: route to Service Advisor for approval
+    if (isTech) {
+      const approvalReq = await requestApproval({
+        dealershipId: req.dealershipId || req.membership?.dealership_id || workshopId,
+        departmentCode: req.departmentCode || req.membership?.department_code || 'DEP-MEC',
+        approvalCategory: 'work_order_edit',
+        referenceType: 'work_orders',
+        referenceId: targetId,
+        requestedBy: actorId,
+        requestedAmount: Number(amount || 0),
+        detailsJson: {
+          workOrderId: targetId,
+          reference: id,
+          changes: {
+            customer,
+            vehicle: req.body.vehicle,
+            plate,
+            service,
+            technician,
+            priority,
+            due,
+            status,
+            notes,
+          },
+          requestedByName: req.user?.fullName || req.user?.name || req.membership?.roleName || 'Technician',
+          reason: req.body.reason || 'Technician submitted job modifications for Service Advisor authorization',
+        },
+      });
+
+      return res.status(202).json({
+        success: true,
+        pendingApproval: true,
+        approvalId: approvalReq.id,
+        message: 'Edits submitted to Service Advisor for authorization before taking effect.',
+      });
+    }
+
+    // Direct update for Service Advisor, Manager, Director, Owner
     if (status) {
       const dbStatus = FRONTEND_TO_DB_STATUS[status.toLowerCase()] || status.toLowerCase().replace(/[\s-]/g, '_');
       await query(
@@ -392,7 +487,161 @@ router.patch('/:id', async (req, res, next) => {
       );
     }
 
-    res.json({ success: true, id, status });
+    if (priority) {
+      await query(
+        `UPDATE work_orders SET priority = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+        [priority.toLowerCase(), targetId, workshopId]
+      );
+    }
+
+    if (notes !== undefined) {
+      await query(
+        `UPDATE work_orders SET internal_notes = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+        [notes, targetId, workshopId]
+      );
+    }
+
+    if (service) {
+      await query(
+        `UPDATE work_orders SET service_summary = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+        [service, targetId, workshopId]
+      );
+    }
+
+    if (technician) {
+      const { rows: tRows } = await query(
+        `SELECT id FROM users WHERE full_name ILIKE $1 LIMIT 1`,
+        [technician]
+      );
+      if (tRows.length > 0) {
+        await query(
+          `UPDATE work_orders SET technician_id = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+          [tRows[0].id, targetId, workshopId]
+        );
+      }
+    }
+
+    if (customer) {
+      await query(
+        `UPDATE customers SET full_name = $1, updated_at = NOW() 
+         WHERE id = (SELECT customer_id FROM work_orders WHERE id = $2)`,
+        [customer, targetId]
+      );
+    }
+
+    if (plate) {
+      await query(
+        `UPDATE vehicles SET registration = $1, updated_at = NOW() 
+         WHERE id = (SELECT vehicle_id FROM work_orders WHERE id = $2)`,
+        [plate.toUpperCase(), targetId]
+      );
+    }
+
+    res.json({ success: true, id, status, message: 'Work order updated successfully.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/work-orders/:id
+router.delete('/:id', async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const actorId = req.user?.id || DEFAULT_USER_ID;
+    const { id } = req.params;
+
+    // RBAC: Technicians are strictly prohibited from deleting work orders
+    const userRole = (
+      req.headers['x-user-role'] ||
+      req.membership?.roleCode ||
+      req.membership?.role ||
+      req.user?.role ||
+      ''
+    ).toLowerCase();
+    if (userRole === 'technician') {
+      throw new ForbiddenError('Technicians are not authorized to delete work orders.');
+    }
+
+    // Mandatory deletion reason validation (minimum 10 characters)
+    const reason = req.body?.reason || req.query?.reason;
+    if (!reason || typeof reason !== 'string' || reason.trim().length < 10) {
+      throw new ValidationError('A deletion reason of at least 10 characters is required explaining why the work order is being removed.');
+    }
+
+    const { rows: all } = await query(
+      `SELECT id, status FROM work_orders WHERE workshop_id = $1 ORDER BY created_at DESC`,
+      [workshopId]
+    );
+
+    let targetId = id;
+    if (id.startsWith('WO-')) {
+      const idx = parseInt(id.replace(/\D/g, ''), 10) - 2038;
+      if (idx >= 0 && idx < all.length) targetId = all[idx].id;
+      else if (all.length > 0) targetId = all[0].id;
+    }
+
+    // Capture work order snapshot for audit trail before deletion
+    const { rows: woSnapshot } = await query(
+      `SELECT 
+         wo.id, wo.status, wo.priority, wo.service_summary, wo.customer_complaint, wo.internal_notes, wo.created_at,
+         c.full_name as customer_name,
+         CONCAT(v.year, ' ', v.make, ' ', v.model) as vehicle_name,
+         v.registration as plate,
+         u.full_name as technician_name,
+         COALESCE(est.total, 0) as estimated_amount
+       FROM work_orders wo
+       JOIN customers c ON c.id = wo.customer_id
+       JOIN vehicles v ON v.id = wo.vehicle_id
+       LEFT JOIN users u ON u.id = wo.technician_id
+       LEFT JOIN estimates est ON est.work_order_id = wo.id
+       WHERE wo.id = $1 AND wo.workshop_id = $2`,
+      [targetId, workshopId]
+    );
+    const snap = woSnapshot[0] || {};
+
+    // Execute deletion in a safe transaction (cleaning up dependent estimates & history)
+    await withTransaction(async (client) => {
+      await client.query(
+        `DELETE FROM estimate_line_items WHERE estimate_id IN (SELECT id FROM estimates WHERE work_order_id = $1)`,
+        [targetId]
+      );
+      await client.query(`DELETE FROM estimates WHERE work_order_id = $1`, [targetId]);
+      await client.query(`DELETE FROM work_order_status_history WHERE work_order_id = $1`, [targetId]);
+      await client.query(`DELETE FROM work_orders WHERE id = $1 AND workshop_id = $2`, [targetId, workshopId]);
+    });
+
+    const userName = req.user?.fullName || req.user?.name || req.membership?.roleName || 'Staff Member';
+    const userRoleDisplay = req.membership?.roleName || req.membership?.roleCode || req.user?.role || 'Staff';
+
+    await logAudit({
+      workshopId,
+      dealershipId: req.dealershipId || req.membership?.dealership_id || workshopId,
+      departmentCode: req.departmentCode || req.membership?.department_code || 'DEP-MEC',
+      userId: actorId,
+      action: 'WORK_ORDER_DELETED',
+      entityType: 'work_orders',
+      entityId: targetId,
+      beforeState: {
+        reference: id,
+        customer: snap.customer_name || 'Customer',
+        vehicle: snap.vehicle_name || 'Vehicle',
+        plate: snap.plate || '',
+        service: snap.service_summary || '',
+        technician: snap.technician_name || 'Unassigned',
+        status: snap.status || 'checked_in',
+        amount: Number(snap.estimated_amount || 0),
+      },
+      afterState: null,
+      metadata: {
+        reason: reason.trim(),
+        deleted_by_name: userName,
+        deleted_by_role: userRoleDisplay,
+        reference: id,
+        deleted_at: new Date().toISOString(),
+      },
+    });
+
+    res.json({ success: true, message: `Work order ${id} deleted successfully.` });
   } catch (err) {
     next(err);
   }

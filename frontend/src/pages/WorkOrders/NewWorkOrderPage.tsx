@@ -301,14 +301,25 @@ export function NewWorkOrderPage({
                 />
               </label>
               <label htmlFor="wo-phone">
-                Phone number
+                Phone number (digits only)
                 <input
                   id="wo-phone"
                   name="phone"
-                  pattern="[0-9+ ()-]{10,16}"
-                  placeholder="0300 1234567"
+                  type="tel"
+                  placeholder="03001234567"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      !/[0-9]/.test(e.key) &&
+                      !["Backspace", "Delete", "ArrowLeft", "ArrowRight", "Tab", "Enter"].includes(e.key)
+                    ) {
+                      e.preventDefault()
+                    }
+                  }}
+                  onInput={(e) => {
+                    e.currentTarget.value = e.currentTarget.value.replace(/\D/g, "")
+                  }}
+                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
                   autoComplete="tel"
                 />
               </label>
@@ -501,6 +512,15 @@ export function NewWorkOrderPage({
 
           {/* Actions */}
           <div className="form-actions">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => navigate(-1)}
+              disabled={isSubmitting}
+            >
+              <ArrowLeft size={15} />
+              Back
+            </Button>
             <Button
               type="button"
               onClick={() => navigate("/work-orders")}

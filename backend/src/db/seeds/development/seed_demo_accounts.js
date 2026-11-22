@@ -376,6 +376,27 @@ export async function seedDemoAccounts(externalPool = null) {
       ON CONFLICT (id) DO NOTHING;
     `, [WORKSHOP_2_ID]);
 
+    await client.query(`
+      INSERT INTO inventory_locations (id, dealership_id, workshop_id, code, name, type, description)
+      VALUES
+        ('00000000-0000-0000-0000-000000000311', $1, $2, 'LOC-MAIN', 'Apex Central Warehouse', 'main', 'Primary parts warehouse for Apex Motors Dealership'),
+        ('00000000-0000-0000-0000-000000000312', $1, $2, 'LOC-MEC', 'Apex Workshop Dispensing Store', 'workshop', 'Service bay dispensing store for Apex Motors'),
+        ('00000000-0000-0000-0000-000000000313', $1, $2, 'LOC-BNP', 'Apex Paint & Body Materials', 'bnp', 'Body and paint materials storage for Apex Motors')
+      ON CONFLICT (dealership_id, code) DO NOTHING;
+    `, [DEALERSHIP_2_ID, WORKSHOP_2_ID]);
+
+    await client.query(`
+      INSERT INTO document_sequences (dealership_id, department_code, document_type, fiscal_year, last_number, prefix)
+      VALUES
+        ($1, 'DEP-PRT', 'grn', 2026, 0, 'AP-GRN'),
+        ($1, 'DEP-PRT', 'transfer', 2026, 0, 'AP-TRF'),
+        ($1, 'DEP-PRT', 'issue', 2026, 0, 'AP-ISS'),
+        ($1, 'DEP-PRT', 'counter_sale', 2026, 0, 'AP-CS'),
+        ($1, 'DEP-PRT', 'adjustment', 2026, 0, 'AP-ADJ'),
+        ($1, 'DEP-PRT', 'return', 2026, 0, 'AP-RET')
+      ON CONFLICT (dealership_id, department_code, document_type, fiscal_year) DO NOTHING;
+    `, [DEALERSHIP_2_ID]);
+
     await client.query('COMMIT');
     console.log('[demo-seed] Synthetic demo accounts successfully seeded for both businesses.');
   } catch (err) {

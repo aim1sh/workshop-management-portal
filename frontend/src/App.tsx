@@ -409,7 +409,31 @@ function AppContent() {
     }
 
     if (hasPermission(currentUser, "invoices", "view")) {
-      fetchBackendApi<{ items: Array<{ id?: string; reference?: string; invoiceNumber?: string; customer?: string; customerName?: string; customer_name?: string; workOrderNumber?: string; issuedAt?: string; date?: string; totalAmount?: number; amount?: number; total?: number; status?: string }> }>("invoices")
+      fetchBackendApi<{
+        items: Array<{
+          id?: string
+          reference?: string
+          invoiceNumber?: string
+          customer?: string
+          customerName?: string
+          customer_name?: string
+          customerPhone?: string
+          phone?: string
+          workshopName?: string
+          workshop?: string
+          workOrderNumber?: string
+          quantity?: number
+          issuedAt?: string
+          date?: string
+          dueAt?: string
+          dueDate?: string
+          due_date?: string
+          totalAmount?: number
+          amount?: number
+          total?: number
+          status?: string
+        }>
+      }>("invoices")
         .then((res) => {
           if (res?.items) {
             setData((prev) => ({
@@ -419,7 +443,12 @@ function AppContent() {
                 rows: res.items.map((inv) => ({
                   Invoice: inv.invoiceNumber || inv.reference || inv.id || "INV-1001",
                   Customer: inv.customerName || inv.customer || inv.customer_name || "Customer",
+                  Phone: inv.customerPhone || inv.phone || "—",
+                  Workshop: inv.workshopName || inv.workshop || currentWorkshop?.name || "AutoCare Workshop",
                   "Work order": inv.workOrderNumber || "—",
+                  Quantity: inv.quantity ?? 1,
+                  Amount: money(inv.amount ?? inv.totalAmount ?? inv.total ?? 0),
+                  Total: money(inv.totalAmount ?? inv.total ?? inv.amount ?? 0),
                   Issued: inv.issuedAt
                     ? new Date(inv.issuedAt).toLocaleDateString("en-GB", {
                         day: "numeric",
@@ -433,7 +462,25 @@ function AppContent() {
                           year: "numeric",
                         })
                       : "—",
-                  Amount: money(inv.totalAmount ?? inv.amount ?? inv.total ?? 0),
+                  "Due date": inv.dueDate
+                    ? new Date(inv.dueDate).toLocaleDateString("en-GB", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })
+                    : inv.dueAt
+                      ? new Date(inv.dueAt).toLocaleDateString("en-GB", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })
+                      : inv.due_date
+                        ? new Date(inv.due_date).toLocaleDateString("en-GB", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })
+                        : "—",
                   Status: inv.status || "Unpaid",
                 })),
               },
@@ -443,6 +490,48 @@ function AppContent() {
         .catch(() => {})
     } else {
       setData((prev) => ({ ...prev, invoices: { ...prev.invoices, rows: [] } }))
+    }
+
+    if (hasPermission(currentUser, "expenses", "view")) {
+      fetchBackendApi<{
+        items: Array<{
+          id?: string
+          reference?: string
+          description?: string
+          category?: string
+          date?: string
+          expenseDate?: string
+          amount?: number
+          status?: string
+        }>
+      }>("expenses")
+        .then((res) => {
+          if (res?.items) {
+            setData((prev) => ({
+              ...prev,
+              expenses: {
+                ...prev.expenses,
+                rows: res.items.map((exp) => ({
+                  Reference: exp.reference || exp.id || "EXP-0101",
+                  Description: exp.description || "General Operating Expense",
+                  Category: exp.category || "General",
+                  "Issue Date": exp.date || exp.expenseDate
+                    ? new Date(exp.date || exp.expenseDate!).toLocaleDateString("en-GB", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })
+                    : "—",
+                  Amount: money(exp.amount || 0),
+                  Status: exp.status || "Recorded",
+                })),
+              },
+            }))
+          }
+        })
+        .catch(() => {})
+    } else {
+      setData((prev) => ({ ...prev, expenses: { ...prev.expenses, rows: [] } }))
     }
 
     if (hasPermission(currentUser, "organization", "edit")) {
@@ -937,7 +1026,14 @@ function AppContent() {
               path="/work-orders"
               element={
                 hasPermission(currentUser, "work_orders", "view") ? (
-                  <WorkOrdersPage jobs={jobs} open={open} />
+                  <WorkOrdersPage
+                    jobs={jobs}
+                    setJobs={setJobs}
+                    open={open}
+                    notify={notify}
+                    currentUser={currentUser}
+                    technicians={technicians}
+                  />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Work Orders" />
                 )
@@ -968,6 +1064,8 @@ function AppContent() {
                     jobs={jobs}
                     setJobs={setJobs}
                     notify={notify}
+                    currentUser={currentUser}
+                    technicians={technicians}
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Work Order Details" />
@@ -1316,7 +1414,23 @@ function AppContent() {
             </label>
             <label>
               Phone
-              <input name="phone" required pattern="[0-9+ ()-]{10,16}" />
+              <input
+                name="phone"
+                type="tel"
+                required
+                placeholder="e.g. 0300 1234567"
+                onKeyDown={(e) => {
+                  if (
+                    !/[0-9+\s()-]/.test(e.key) &&
+                    !["Backspace", "Delete", "ArrowLeft", "ArrowRight", "Tab", "Enter"].includes(e.key)
+                  ) {
+                    e.preventDefault()
+                  }
+                }}
+                onInput={(e) => {
+                  e.currentTarget.value = e.currentTarget.value.replace(/[^0-9+\s()-]/g, "")
+                }}
+              />
             </label>
             <Button variant="primary" type="submit">
               Add customer
