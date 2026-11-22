@@ -8,7 +8,9 @@ export function InvoicesPage({
   config,
   onAdd,
   notify,
+  canCreate,
 }: {
+  canCreate: boolean
   config: typeof directories.invoices
   onAdd: (r: Row) => void
   notify: (s: string) => void
@@ -20,9 +22,10 @@ export function InvoicesPage({
       config={config}
       onAdd={onAdd}
       notify={notify}
-      renderAddModal={(onClose, onSave) => (
+      renderAddModal={canCreate ? (onClose, onSave) => (
         <NewInvoiceModal onClose={onClose} onSave={onSave} notify={notify} />
-      )}
+      ) : undefined}
+      allowAdd={canCreate}
     />
   )
 }
@@ -80,10 +83,9 @@ function NewInvoiceModal({
     const qNum = parseFloat(quantity) || 1
     const aNum = parseFloat(amount) || 0
     const tNum = parseFloat(total) || qNum * aNum
-    const invNumber = `INV-${Math.floor(1000 + Math.random() * 9000)}`
 
     const newRow: Row = {
-      Invoice: invNumber,
+      Invoice: "",
       Customer: customer.trim(),
       Phone: phone.trim() || "—",
       Workshop: workshop.trim() || "AutoCare Workshop",
@@ -98,25 +100,25 @@ function NewInvoiceModal({
 
     setSubmitting(true)
     try {
-      await fetchBackendApi("invoices", {
+      const invoice = await fetchBackendApi<{ reference: string; total: number }>("invoices", {
         method: "POST",
         body: JSON.stringify({
           customerName: customer.trim(),
           customerPhone: phone.trim(),
-          workshopName: workshop.trim(),
           workOrderNumber: workOrder.trim(),
           quantity: qNum,
           amount: aNum,
-          total: tNum,
           issuedAt: issueDate,
           dueAt: dueDate,
           status,
         }),
-      }).catch(() => null)
+      })
+      onSave({ ...newRow, Invoice: invoice.reference, Total: money(invoice.total) })
+      notify(`Invoice ${invoice.reference} created for ${customer}.`)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Invoice could not be created.")
     } finally {
       setSubmitting(false)
-      onSave(newRow)
-      notify(`Invoice ${invNumber} created for ${customer}.`)
     }
   }
 
@@ -298,7 +300,7 @@ function NewInvoiceModal({
                     e.preventDefault()
                   }
                 }}
-                onChange={(e) => setTotal(e.target.value)}
+                readOnly
               />
             </label>
           </div>
@@ -310,10 +312,7 @@ function NewInvoiceModal({
             Invoice Status *
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="Unpaid">Unpaid (Awaiting Payment)</option>
-              <option value="Paid">Paid (Settled)</option>
               <option value="Draft">Draft</option>
-              <option value="Partially Paid">Partially Paid</option>
-              <option value="Overdue">Overdue</option>
             </select>
           </label>
         </div>

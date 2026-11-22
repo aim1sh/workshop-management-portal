@@ -9,7 +9,7 @@ import { getNextSequence } from '../../shared/sequence.js';
 import { calculateWeightedAverageCost } from './valuationService.js';
 import { requestApproval } from '../../shared/approvalEngine.js';
 import { logAudit } from '../../middleware/audit.js';
-import { BusinessRuleError, NotFoundError, ValidationError, ConflictError } from '../../shared/errors.js';
+import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError, ConflictError } from '../../shared/errors.js';
 
 /**
  * List all physical inventory warehouse/store locations for a dealership
@@ -668,7 +668,7 @@ export async function issueToJob({
 
       // Lock store stock
       const { rows: plsRows } = await client.query(
-        `SELECT pls.id, pls.qty_on_hand, pls.unit_cost, p.name, p.sku, p.selling_price
+        `SELECT pls.id, pls.qty_on_hand, pls.unit_cost, p.name, p.sku, p.unit, p.category, p.selling_price
          FROM part_location_stocks pls
          JOIN parts p ON p.id = pls.part_id
          WHERE pls.part_id = $1 AND pls.location_id = $2
@@ -753,16 +753,33 @@ export async function createCounterSale({
   workshopId,
   customerName,
   customerPhone,
+  customerId = null,
+  allowPriceOverride = false,
+  transaction = null,
   locationId,
   items = [],
   soldBy,
   notes,
 }) {
-  if (!customerName || !locationId || items.length === 0) {
+  if (!customerName || !workshopId || !locationId || !Array.isArray(items) || !items.length || items.length > 100) {
     throw new ValidationError('Customer name, dispensing location, and items are required.');
   }
 
-  return withTransaction(async (client) => {
+  const create = async (client) => {
+    const { rows: locations } = await client.query(
+      `SELECT l.id FROM inventory_locations l JOIN workshops w ON w.id = $3 AND w.dealership_id = l.dealership_id
+       WHERE l.id = $1 AND l.dealership_id = $2 AND (l.workshop_id IS NULL OR l.workshop_id = $3)
+       AND l.is_active AND l.type NOT IN ('quarantine','transit') FOR SHARE OF l`,
+      [locationId, dealershipId, workshopId]
+    );
+    if (!locations.length) throw new NotFoundError('Selling location');
+    if (customerId) {
+      const { rows } = await client.query(
+        'SELECT full_name, phone FROM customers WHERE id = $1 AND workshop_id = $2', [customerId, workshopId]
+      );
+      if (!rows.length) throw new NotFoundError('Customer');
+      ({ full_name: customerName, phone: customerPhone } = rows[0]);
+    }
     const saleNumber = await getNextSequence({
       dealershipId,
       departmentCode: 'DEP-PRT',
@@ -772,33 +789,54 @@ export async function createCounterSale({
 
     let subtotal = 0;
     const saleLinesToInsert = [];
+    const overrides = [];
 
-    for (const item of items) {
-      const qty = parseFloat(item.quantity);
-      if (qty <= 0) throw new ValidationError('Sale quantity must be positive.');
+    for (const item of [...items].sort((a, b) => String(a?.partId).localeCompare(String(b?.partId)))) {
+      const qty = Number(item?.quantity);
+      if (!item?.partId || !/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(item.partId)
+        || !Number.isFinite(qty) || qty <= 0 || qty >= 1e7 || Math.abs(qty * 1000 - Math.round(qty * 1000)) > 0.000001) {
+        throw new ValidationError('Each item needs a part and a positive quantity with up to three decimals.');
+      }
       const partId = item.partId;
 
       // Lock store stock
       const { rows: plsRows } = await client.query(
-        `SELECT pls.id, pls.qty_on_hand, pls.unit_cost, p.name, p.sku, p.selling_price
+        `SELECT pls.id, pls.qty_on_hand, pls.qty_reserved, pls.unit_cost, p.name, p.sku, p.selling_price
          FROM part_location_stocks pls
          JOIN parts p ON p.id = pls.part_id
-         WHERE pls.part_id = $1 AND pls.location_id = $2
-         FOR UPDATE`,
-        [partId, locationId]
+         WHERE pls.part_id = $1 AND pls.location_id = $2 AND pls.dealership_id = $3
+           AND p.dealership_id = $3 AND p.status = 'active'
+         FOR UPDATE OF pls, p`,
+        [partId, locationId, dealershipId]
       );
 
-      if (plsRows.length === 0 || parseFloat(plsRows[0].qty_on_hand) < qty) {
-        const avail = plsRows.length > 0 ? plsRows[0].qty_on_hand : 0;
+      const avail = plsRows.length ? Number(plsRows[0].qty_on_hand) - Number(plsRows[0].qty_reserved) : 0;
+      if (Math.round(avail * 1000) < Math.round(qty * 1000)) {
         throw new BusinessRuleError(
-          `Insufficient stock for counter sale: available ${avail}, requested ${qty}.`
+          `Insufficient stock for ${plsRows[0]?.name || partId}: available ${avail}, requested ${qty}.`
         );
       }
 
       const pStock = plsRows[0];
-      const unitPrice = parseFloat(item.unitPrice || pStock.selling_price) || 0;
+      const configuredPrice = Number(pStock.selling_price);
+      if (transaction && !Number.isInteger(qty) && !['fluids', 'paint'].includes(pStock.category)
+        && !/^(l|litre|liter|ml|kg|g|liters|litres)$/i.test(pStock.unit)) {
+        throw new ValidationError(`${pStock.name} must be sold in whole units.`);
+      }
+      if (item.expectedUnitPrice != null && Number(item.expectedUnitPrice) !== configuredPrice) {
+        throw new ConflictError(`Price changed for ${pStock.name} (${pStock.sku}). Refresh the order before retrying.`);
+      }
+      const unitPrice = item.unitPrice == null ? configuredPrice : Number(item.unitPrice);
+      if (!Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice >= 1e10 ||
+          Math.abs(unitPrice * 100 - Math.round(unitPrice * 100)) > 0.0001) {
+        throw new ValidationError('Enter a valid selling price with up to two decimals.');
+      }
+      if (unitPrice !== configuredPrice) {
+        if (!allowPriceOverride) throw new ForbiddenError('Counter-sale price overrides require separate permission.');
+        overrides.push({ partId, configuredPrice, unitPrice });
+      }
       const unitCost = parseFloat(pStock.unit_cost) || 0;
-      const lineTotal = Number((qty * unitPrice).toFixed(2));
+      const lineTotal = Number((BigInt(Math.round(qty * 1000)) * BigInt(Math.round(unitPrice * 100)) + 500n) / 1000n) / 100;
       subtotal += lineTotal;
 
       // Decrement stock
@@ -814,6 +852,7 @@ export async function createCounterSale({
 
       saleLinesToInsert.push({
         partId,
+        description: pStock.name,
         quantity: qty,
         unitPrice,
         unitCost,
@@ -876,16 +915,6 @@ export async function createCounterSale({
       );
     }
 
-    // Determine workshop for invoice
-    let invWorkshopId = workshopId;
-    if (!invWorkshopId) {
-      const { rows: wsRows } = await client.query(
-        `SELECT id FROM workshops WHERE dealership_id = $1 LIMIT 1`,
-        [dealershipId]
-      );
-      invWorkshopId = wsRows[0]?.id || '00000000-0000-0000-0000-000000000001';
-    }
-
     // Link to invoice sequence so cashier can collect payment
     const invoiceNumber = await getNextSequence({
       dealershipId,
@@ -897,10 +926,10 @@ export async function createCounterSale({
     const { rows: invRows } = await client.query(
       `INSERT INTO invoices (
         workshop_id, reference, customer_id, subtotal,
-        tax_amount, total, status, created_by, created_at, updated_at
-      ) VALUES ($1, $2, NULL, $3, $4, $5, 'issued', $6, NOW(), NOW())
+        tax_amount, total, status, created_by, issued_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, 'issued', $7, NOW())
       RETURNING id`,
-      [invWorkshopId, invoiceNumber, subtotal, taxAmount, totalAmount, soldBy]
+      [workshopId, invoiceNumber, customerId, subtotal, taxAmount, totalAmount, soldBy]
     );
 
     await client.query(
@@ -908,8 +937,17 @@ export async function createCounterSale({
       [invRows[0].id, counterSale.id]
     );
 
+    for (const [index, line] of saleLinesToInsert.entries()) {
+      await client.query(
+        `INSERT INTO invoice_line_items (invoice_id, item_type, description, quantity, unit_price, line_total, sort_order)
+         VALUES ($1,'part',$2,$3,$4,$5,$6)`,
+        [invRows[0].id, line.description, line.quantity, line.unitPrice, line.lineTotal, index]
+      );
+    }
+
     await logAudit({
-      dealershipId,
+      client, workshopId, dealershipId,
+      metadata: { saleNumber, totalAmount, overrides },
       departmentCode: 'DEP-PRT',
       userId: soldBy,
       action: 'COUNTER_SALE_CREATED',
@@ -922,10 +960,12 @@ export async function createCounterSale({
       counterSaleId: counterSale.id,
       saleNumber,
       invoiceNumber,
+      invoiceId: invRows[0].id,
       totalAmount,
       status: 'unpaid',
     };
-  });
+  };
+  return transaction ? create(transaction) : withTransaction(create);
 }
 
 /**

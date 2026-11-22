@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react"
+import { useSearchParams } from "react-router-dom"
 import {
   ShieldCheck,
   CheckCircle,
   XCircle,
   Clock,
-  AlertCircle,
   FileText,
   User,
   RotateCw,
@@ -32,11 +32,12 @@ interface ApprovalItem {
   created_at: string
 }
 
-export function ApprovalsPage({ notify }: { notify: (msg: string) => void }) {
+export function ApprovalsPage({ notify, userId, canDecide }: { notify: (msg: string) => void; userId?: string; canDecide: boolean }) {
+  const [params] = useSearchParams()
   const [approvals, setApprovals] = useState<ApprovalItem[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState("pending")
-  const [categoryFilter, setCategoryFilter] = useState("ALL")
+  const [categoryFilter, setCategoryFilter] = useState(params.get("category") || "ALL")
 
   // Decision Modal
   const [selectedApproval, setSelectedApproval] = useState<ApprovalItem | null>(null)
@@ -52,11 +53,8 @@ export function ApprovalsPage({ notify }: { notify: (msg: string) => void }) {
       if (statusFilter !== "ALL") url += `status=${statusFilter}&`
       if (categoryFilter !== "ALL") url += `category=${categoryFilter}&`
 
-      const res = await fetchBackendApi(url)
-      if (res.ok) {
-        const data = await res.json()
-        setApprovals(data.items || [])
-      }
+      const data = await fetchBackendApi<{ items: ApprovalItem[] }>(url)
+      setApprovals(data.items || [])
     } catch (err) {
       console.error("Failed to load approvals:", err)
       notify("Failed to retrieve operational approval requests.")
@@ -89,18 +87,13 @@ export function ApprovalsPage({ notify }: { notify: (msg: string) => void }) {
     setErrorMessage("")
 
     try {
-      const res = await fetchBackendApi(`/approvals/${selectedApproval.id}/decide`, {
+      await fetchBackendApi(`/approvals/${selectedApproval.id}/decide`, {
         method: "POST",
         body: JSON.stringify({
           decision: decisionType,
           reason: decisionReason.trim(),
         }),
       })
-
-      if (!res.ok) {
-        const errData = await res.json()
-        throw new Error(errData.error || "Failed to submit decision")
-      }
 
       notify(`Approval request ${decisionType.toUpperCase()} successfully.`)
       setSelectedApproval(null)
@@ -120,7 +113,11 @@ export function ApprovalsPage({ notify }: { notify: (msg: string) => void }) {
   const categories = [
     { code: "ALL", label: "All Categories" },
     { code: "discount", label: "Discount Authorization" },
-    { code: "reversal", label: "Receipt Reversal" },
+    { code: "reversal", label: "Payment Reversal" },
+    { code: "refund", label: "Payment Refund" },
+    { code: "cash_in", label: "Cash In" },
+    { code: "cash_out", label: "Cash Out" },
+    { code: "cash_discrepancy", label: "Drawer Discrepancy" },
     { code: "cancellation", label: "Order Cancellation" },
     { code: "write_off", label: "Inventory Write-Off" },
     { code: "credit_limit", label: "Credit Limit Override" },
@@ -290,7 +287,15 @@ export function ApprovalsPage({ notify }: { notify: (msg: string) => void }) {
                       color: "#667182",
                     }}
                   >
-                    {JSON.stringify(req.details_json)}
+                    {req.reference_type.startsWith("cashier_") ? (
+                      <dl style={{ display: "grid", gap: 4, fontSize: 12 }}>
+                        {req.details_json.invoiceReference && <div><dt>Invoice</dt><dd>{req.details_json.invoiceReference}</dd></div>}
+                        {req.details_json.method && <div><dt>Tender</dt><dd>{req.details_json.method}</dd></div>}
+                        {req.details_json.supportingReference && <div><dt>Supporting reference</dt><dd>{req.details_json.supportingReference}</dd></div>}
+                        {req.details_json.expectedCash && <div><dt>Expected / counted / variance</dt><dd>{req.details_json.expectedCash} / {req.details_json.countedCash} / {req.details_json.variance}</dd></div>}
+                        <div><dt>Reason</dt><dd>{req.details_json.reason}</dd></div>
+                      </dl>
+                    ) : JSON.stringify(req.details_json)}
                   </div>
                 )}
 
@@ -326,7 +331,7 @@ export function ApprovalsPage({ notify }: { notify: (msg: string) => void }) {
               </div>
 
               {/* Action Buttons for Pending Items */}
-              {req.status === "pending" && (
+              {req.status === "pending" && canDecide && req.requested_by !== userId && (
                 <div
                   style={{
                     paddingTop: "12px",

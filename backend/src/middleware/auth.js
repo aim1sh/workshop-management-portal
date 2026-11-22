@@ -65,7 +65,11 @@ export async function authenticate(req, res, next) {
       `SELECT dealership_id FROM workshops WHERE id = $1`,
       [workshopId]
     );
-    const dealershipId = req.headers['x-dealership-id'] || wsRows[0]?.dealership_id || '00000000-0000-0000-0000-000000000001';
+    const dealershipId = wsRows[0]?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const requestedDealership = req.headers['x-dealership-id'];
+    if (req.user && requestedDealership && requestedDealership !== dealershipId) {
+      return next(new ForbiddenError('The selected business does not match this workshop'));
+    }
     const departmentCode = req.headers['x-department-code'] || 'DEP-MEC';
 
     req.workshopId = workshopId;

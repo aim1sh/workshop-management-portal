@@ -32,6 +32,7 @@ async function logAuditObject({
   afterState = null,
   metadata = {},
   ipAddress = null,
+  client = null,
 }) {
   try {
     const isUuid = entityId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entityId);
@@ -42,7 +43,7 @@ async function logAuditObject({
     const diff = beforeState && afterState ? calculateDiff(beforeState, afterState) : null;
     const finalMetadata = { ...(metadata || {}), ...(diff ? { diff } : {}) };
 
-    await query(
+    await (client ? client.query.bind(client) : query)(
       `INSERT INTO audit_log (
          workshop_id, dealership_id, department_code, user_id, 
          action, entity_type, entity_id, before_state, after_state, metadata, ip_address
@@ -62,6 +63,7 @@ async function logAuditObject({
       ]
     );
   } catch (err) {
+    if (client) throw err;
     console.error('[AUDIT] Failed to write audit log:', err.message);
   }
 }

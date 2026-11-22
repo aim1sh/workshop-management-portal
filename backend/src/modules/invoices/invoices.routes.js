@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../../shared/db.js';
-import { BusinessRuleError, NotFoundError, ValidationError } from '../../shared/errors.js';
-import { logAudit } from '../../middleware/audit.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../shared/errors.js';
+import { cashierContext } from '../cashier/cashierData.js';
+import { getNextSequence } from '../../shared/sequence.js';
+import { checkout } from '../cashier/checkout.js';
 import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
 
 const router = Router();
@@ -71,69 +73,85 @@ router.get('/', requirePermission('invoices', 'view'), async (req, res, next) =>
 // POST /api/invoices
 router.post('/', requirePermission('invoices', 'create'), async (req, res, next) => {
   try {
+    if (req.membership.isPlatformAdmin) throw new ForbiddenError('An active business membership is required.');
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
     const {
       customerName,
       customerPhone,
-      workshopName,
       workOrderNumber,
       quantity = 1,
       amount = 0,
-      total,
       issuedAt,
       dueAt,
       status = 'unpaid',
       notes,
     } = req.body;
 
-    let customerId = null;
-    if (customerName) {
-      const { rows: custRows } = await query(
-        `SELECT id FROM customers WHERE workshop_id = $1 AND (full_name ILIKE $2 OR phone = $3) LIMIT 1`,
-        [workshopId, customerName, customerPhone || '']
-      );
-      if (custRows.length > 0) {
-        customerId = custRows[0].id;
-      } else {
-        const { rows: newCust } = await query(
-          `INSERT INTO customers (workshop_id, full_name, phone) VALUES ($1, $2, $3) RETURNING id`,
-          [workshopId, customerName, customerPhone || '0300 0000000']
-        );
-        customerId = newCust[0].id;
-      }
+    const statusMap = { unpaid: 'issued', issued: 'issued', draft: 'draft' };
+    const issuedStatus = statusMap[String(status).toLowerCase()];
+    if (!issuedStatus) throw new ValidationError('Choose Draft or Unpaid for a new invoice.');
+    const parsedAmount = Number(amount);
+    const parsedQuantity = Number(quantity);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0 || parsedAmount >= 1e10
+      || !Number.isFinite(parsedQuantity) || parsedQuantity <= 0 || parsedQuantity >= 1e7) {
+      throw new ValidationError('Enter a valid unit price and quantity.');
     }
+    const parsedTotal = Math.round(parsedAmount * parsedQuantity * 100) / 100;
+    if (parsedTotal >= 1e10) throw new ValidationError('Invoice total exceeds the supported limit.');
+    const created = await withTransaction(async (client) => {
+      let customerId = null;
+      let workOrderId = null;
+      if (workOrderNumber) {
+        const { rows: [job] } = await client.query(
+          `SELECT id, customer_id FROM work_orders WHERE workshop_id = $1
+           AND (id::text = $2 OR coalesce(job_reference, 'WO-' || upper(right(replace(id::text,'-',''), 16))) = upper($2))`, [workshopId, workOrderNumber]
+        );
+        if (!job) throw new NotFoundError('Work order. Enter its cashier job reference or record ID');
+        workOrderId = job.id;
+        customerId = job.customer_id;
+      }
+      if (!customerId && customerName) {
+        const { rows: custRows } = await client.query(
+          `SELECT id FROM customers WHERE workshop_id = $1 AND (full_name ILIKE $2 OR phone = $3) LIMIT 1`,
+          [workshopId, customerName, customerPhone || '']
+        );
+        if (custRows.length > 0) {
+          customerId = custRows[0].id;
+        } else {
+          const { rows: newCust } = await client.query(
+            `INSERT INTO customers (workshop_id, full_name, phone) VALUES ($1, $2, $3) RETURNING id`,
+            [workshopId, customerName, customerPhone || '0300 0000000']
+          );
+          customerId = newCust[0].id;
+        }
+      }
 
-    const ref = `INV-${Math.floor(1000 + Math.random() * 9000)}`;
-    const parsedAmount = parseFloat(amount) || 0;
-    const parsedTotal = total !== undefined ? parseFloat(total) : parsedAmount * (parseFloat(quantity) || 1);
-
-    const { rows: invRows } = await query(
-      `INSERT INTO invoices (
-        workshop_id, customer_id, reference, status, subtotal, total, amount_paid, issued_at, due_at, notes, created_by
-      ) VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, $10)
-      RETURNING id, reference, total`,
-      [
-        workshopId,
-        customerId,
-        ref,
-        status.toLowerCase() === 'paid' ? 'issued' : status.toLowerCase(),
-        parsedAmount,
-        parsedTotal,
-        issuedAt ? new Date(issuedAt) : new Date(),
-        dueAt ? new Date(dueAt) : new Date(Date.now() + 7 * 86400000),
-        notes || (customerPhone ? `Phone: ${customerPhone}` : null),
-        actorId,
-      ]
-    );
+      const reference = await getNextSequence({
+        dealershipId: req.dealershipId, departmentCode: 'DEP-ACC', documentType: 'sales_invoice', client,
+      });
+      const { rows: [invoice] } = await client.query(
+        `INSERT INTO invoices (
+          workshop_id, customer_id, work_order_id, reference, status, subtotal, total, issued_at, due_at, notes, created_by
+        ) VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10) RETURNING id, reference, total`,
+        [workshopId, customerId, workOrderId, reference, issuedStatus, parsedTotal,
+          issuedStatus === 'draft' ? null : issuedAt || new Date(),
+          dueAt || new Date(Date.now() + 7 * 86400000), notes || null, actorId]
+      );
+      await client.query(
+        `INSERT INTO invoice_line_items (invoice_id, item_type, description, quantity, unit_price, line_total)
+         VALUES ($1,'other',$2,$3,$4,$5)`, [invoice.id, workOrderId ? 'Workshop service' : 'Invoice item', parsedQuantity, parsedAmount, parsedTotal]
+      );
+      return invoice;
+    });
 
     res.status(201).json({
-      id: invRows[0].reference,
-      dbId: invRows[0].id,
+      id: created.reference,
+      dbId: created.id,
       customer: customerName,
       customerPhone,
       total: parsedTotal,
-      reference: invRows[0].reference,
+      reference: created.reference,
     });
   } catch (err) {
     next(err);
@@ -164,81 +182,21 @@ router.get('/summary', requirePermission('invoices', 'view'), async (req, res, n
   }
 });
 
-// POST /api/invoices/:id/payments
-router.post('/:id/payments', requirePermission('payments', 'create'), async (req, res, next) => {
-  try {
-    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
-    const actorId = req.user?.id || DEFAULT_USER_ID;
-    const { id } = req.params;
-    const { amount, method, reference, idempotencyKey } = req.body;
-
-    const payAmount = parseFloat(amount);
-    if (isNaN(payAmount) || payAmount <= 0) {
-      throw new ValidationError('Payment amount must be greater than zero.');
-    }
-
-    const { rows: invRows } = await query(
-      `SELECT id, total, amount_paid, (total - amount_paid) as balance_due, customer_id FROM invoices 
-       WHERE workshop_id = $1 AND (reference = $2 OR id::text = $2)`,
-      [workshopId, id]
-    );
-
-    if (invRows.length === 0) {
-      throw new NotFoundError('Invoice');
-    }
-
-    const invoice = invRows[0];
-    if (payAmount > Number(invoice.balance_due)) {
-      throw new BusinessRuleError(`Payment amount (PKR ${payAmount}) exceeds balance due (PKR ${invoice.balance_due}).`);
-    }
-
-    const result = await withTransaction(async (client) => {
-      // 1. Check idempotency
-      if (idempotencyKey) {
-        const { rows: existing } = await client.query(
-          `SELECT id, reference, amount FROM payments WHERE idempotency_key = $1`,
-          [idempotencyKey]
-        );
-        if (existing.length > 0) {
-          return { cached: true, payment: existing[0] };
-        }
-      }
-
-      // 2. Insert payment record
-      const payRef = reference || `PAY-${Math.floor(502 + Math.random() * 100)}`;
-      const { rows: newPay } = await client.query(
-        `INSERT INTO payments (workshop_id, invoice_id, customer_id, reference, amount, method, idempotency_key, recorded_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, reference, amount, paid_at`,
-        [workshopId, invoice.id, invoice.customer_id, payRef, payAmount, method || 'cash', idempotencyKey || null, actorId]
-      );
-
-      // 3. Update invoice amount_paid
-      const newPaid = Number(invoice.amount_paid) + payAmount;
-      const newBalance = Number(invoice.total) - newPaid;
-
-      await client.query(
-        `UPDATE invoices SET amount_paid = $1, updated_at = NOW() WHERE id = $2`,
-        [newPaid, invoice.id]
-      );
-
-      return {
-        paymentId: newPay[0].id,
-        reference: newPay[0].reference,
-        amount: Number(newPay[0].amount),
-        remainingBalance: newBalance,
-        invoiceStatus: newStatus,
-      };
-    });
-
-    await logAudit(workshopId, actorId, 'COLLECT_PAYMENT', 'payment', result.paymentId, {
-      invoiceId: invoice.id,
-      amount: payAmount,
-    });
-
-    res.status(201).json(result);
-  } catch (err) {
-    next(err);
-  }
+// Compatibility entry point for single tenders. The cashier service owns all posting.
+router.post('/:id/payments', requirePermission('cashier', 'create'), requirePermission('payments', 'create'), async (req, res) => {
+  if (req.membership.isPlatformAdmin) throw new ForbiddenError('An active business membership is required.');
+  const { amount, method, reference, idempotencyKey, cashTendered, sessionId, expectedBalance } = req.body;
+  const { receipt } = await checkout(cashierContext(req), {
+    key: idempotencyKey || req.get('Idempotency-Key'), sessionId, expectedBalance,
+    tenders: [{ amount, method: method || 'cash', reference, tendered: cashTendered }],
+  }, { invoiceId: req.params.id });
+  const [payment] = receipt.payments;
+  res.status(201).json({
+    paymentId: payment.id, reference: receipt.receipt_number, amount: Number(payment.amount),
+    remainingBalance: Number(receipt.remaining_balance),
+    invoiceStatus: Number(receipt.remaining_balance) === 0 ? 'paid' : 'partially_paid',
+    receipt,
+  });
 });
 
 export default router;

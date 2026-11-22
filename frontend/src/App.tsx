@@ -39,15 +39,16 @@ import {
   Truck,
   Users,
   Wallet,
+  CreditCard,
   Wrench,
   X,
   type LucideIcon,
 } from "lucide-react"
 
 // Core Data & UI
-import { initialBookings, initialJobs, directories, money, type Row, type Booking, type Job } from "./data"
+import { directories, money, type Row, type Booking, type Job } from "./data"
 import { Avatar, Button, Modal } from "./components/ui"
-import { fetchBackendApi, getStoredToken, setStoredToken, getActiveDepartmentCode, setActiveDepartmentCode } from "./api/client"
+import { fetchBackendApi, getStoredToken, setStoredToken, getActiveWorkshopId, setActiveWorkshopId, getActiveDepartmentCode, setActiveDepartmentCode } from "./api/client"
 import LoginPage from "./pages/Auth/LoginPage"
 import { AuthGuard, type AuthUser, type WorkshopInfo } from "./components/auth/AuthGuard"
 import { useIdleTimeout } from "./hooks/useIdleTimeout"
@@ -81,6 +82,7 @@ import { NotFoundPage } from "./pages/NotFound/NotFoundPage"
 import { EmployeesAdminPage } from "./pages/Settings/EmployeesAdminPage"
 import { AuditExplorerPage } from "./pages/Activity/AuditExplorerPage"
 import { ApprovalsPage } from "./pages/Approvals/ApprovalsPage"
+import CashierPage from "./pages/Cashier/CashierPage"
 import { PlatformAdminPage } from "./pages/Platform/PlatformAdminPage"
 import { AccessDenied } from "./components/auth/AccessDenied"
 import { hasPermission, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
@@ -92,7 +94,7 @@ interface NavGroup {
 }
 
 const navGroups: NavGroup[] = [
-  { label: "", items: [["Overview", "/", LayoutDashboard, "overview", "view"]] },
+  { label: "", items: [["Overview", "/", LayoutDashboard, "overview", "view"], ["Cashier workspace", "/cashier", CreditCard, "cashier", "view"]] },
   {
     label: "OPERATIONS",
     items: [
@@ -186,7 +188,7 @@ function AppContent() {
   const [bookings, setBookings] = useState<Booking[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   const [technicians, setTechnicians] = useState<string[]>([])
-  const [data, setData] = useState({
+  const [data, setData] = useState<typeof directories>({
     ...directories,
     customers: { ...directories.customers, rows: [] },
     vehicles: { ...directories.vehicles, rows: [] },
@@ -207,12 +209,16 @@ function AppContent() {
   const [departments, setDepartments] = useState<{ id: string; name: string; code: string }[]>([])
   const [currentDept, setCurrentDept] = useState(getActiveDepartmentCode())
 
+  const cashierRole = ["cashier", "pos_cashier"].includes(currentUser?.role.toLowerCase() || "")
+
   // Dynamic role-filtered navigation groups
   const filteredNavGroups = navGroups
     .map((group) => ({
       ...group,
       items: group.items.filter(([_, __, ___, resource, action]) => {
         if (!currentUser) return true
+        if (cashierRole && resource !== "cashier") return false
+        if (currentUser.isPlatformAdmin && resource === "cashier") return false
         if (resource === "overview") {
           return (
             hasPermission(currentUser, "invoices", "view") ||
@@ -231,11 +237,11 @@ function AppContent() {
       const canOverview =
         hasPermission(currentUser, "invoices", "view") ||
         ["director", "owner", "accounts_manager"].includes(currentUser?.role?.toLowerCase() || "")
-      if (!canOverview) {
+      if (cashierRole || !canOverview) {
         navigate(getAuthorizedLandingPage(currentUser), { replace: true })
       }
     }
-  }, [currentUser, location.pathname, navigate])
+  }, [cashierRole, currentUser, location.pathname, navigate])
 
   useEffect(() => {
     fetchBackendApi<{ departments: { id: string; name: string; code: string }[] }>("organization/departments")
@@ -247,14 +253,25 @@ function AppContent() {
       .catch(() => {})
   }, [])
 
-  const { isWarningVisible, secondsRemaining, stayLoggedIn } = useIdleTimeout({
-    onTimeout: () => {
-      setStoredToken(null)
-      setCurrentUser(null)
-      fetchBackendApi("auth/logout", { method: "POST" }).catch(() => {})
-      navigate("/login")
-    },
-  })
+  const signOut = async () => {
+    const request = fetchBackendApi("auth/logout", { method: "POST" })
+    setStoredToken(null)
+    setActiveWorkshopId(null)
+    setCurrentUser(null)
+    setModal("")
+    navigate("/login", { replace: true })
+    await request.catch(() => {})
+  }
+
+  useEffect(() => {
+    const handleAccountChange = (event: StorageEvent) => {
+      if (event.key === "pitperks_access_token" || event.key === "pitperks_workshop_id") window.location.reload()
+    }
+    window.addEventListener("storage", handleAccountChange)
+    return () => window.removeEventListener("storage", handleAccountChange)
+  }, [])
+
+  const { isWarningVisible, secondsRemaining, stayLoggedIn } = useIdleTimeout({ onTimeout: signOut })
 
   useEffect(() => {
     setModal("")
@@ -578,8 +595,11 @@ function AppContent() {
     return () => window.removeEventListener("keydown", handler)
   }, [])
 
+  const serviceRows = data.services.rows.map((row) => ({ ...row, Service: String(row.Service || "") }))
   const title =
-    location.pathname === "/bookings/new"
+    location.pathname.startsWith("/cashier")
+      ? "Cashier workspace"
+      : location.pathname === "/bookings/new"
       ? "New Booking"
       : location.pathname === "/work-orders/new"
         ? "New Work Order"
@@ -950,6 +970,13 @@ function AppContent() {
         <main>
           <Routes>
             <Route
+              path="/cashier/*"
+              element={currentUser && !currentUser.isPlatformAdmin && hasPermission(currentUser, "cashier", "view") ? (
+                <CashierPage key={`${currentWorkshop?.id || getActiveWorkshopId()}:${currentUser.id}`}
+                  user={currentUser} workshopId={currentWorkshop?.id || getActiveWorkshopId()} logout={signOut} />
+              ) : <AccessDenied user={currentUser} resourceName="Cashier workspace" />}
+            />
+            <Route
               path="/"
               element={
                 currentUser?.isPlatformAdmin ? (
@@ -1003,7 +1030,7 @@ function AppContent() {
                   <NewBookingPage
                     bookings={bookings}
                     setBookings={setBookings}
-                    services={data.services.rows}
+                    services={serviceRows}
                     notify={notify}
                     technicians={technicians}
                   />
@@ -1047,7 +1074,7 @@ function AppContent() {
                     jobs={jobs}
                     setJobs={setJobs}
                     bookings={bookings}
-                    services={data.services.rows}
+                    services={serviceRows}
                     notify={notify}
                     technicians={technicians}
                   />
@@ -1136,6 +1163,7 @@ function AppContent() {
                 hasPermission(currentUser, "invoices", "view") ? (
                   <InvoicesPage
                     config={data.invoices}
+                    canCreate={hasPermission(currentUser, "invoices", "create")}
                     onAdd={(r) => updateDirectory("invoices", r)}
                     notify={notify}
                   />
@@ -1181,6 +1209,8 @@ function AppContent() {
                 hasPermission(currentUser, "inventory", "view") ? (
                   <InventoryPage
                     config={data.parts}
+                    canCreateCounterSale={hasPermission(currentUser, "counter_sales", "create")}
+                    canOverrideCounterPrice={hasPermission(currentUser, "counter_sale_prices", "create")}
                     onAdd={(r) => updateDirectory("parts", r)}
                     notify={notify}
                   />
@@ -1195,6 +1225,8 @@ function AppContent() {
                 hasPermission(currentUser, "inventory", "view") ? (
                   <InventoryPage
                     config={data.parts}
+                    canCreateCounterSale={hasPermission(currentUser, "counter_sales", "create")}
+                    canOverrideCounterPrice={hasPermission(currentUser, "counter_sale_prices", "create")}
                     onAdd={(r) => updateDirectory("parts", r)}
                     notify={notify}
                   />
@@ -1332,7 +1364,7 @@ function AppContent() {
               path="/approvals"
               element={
                 hasPermission(currentUser, "approvals", "view") ? (
-                  <ApprovalsPage notify={notify} />
+                  <ApprovalsPage notify={notify} userId={currentUser?.id} canDecide={hasPermission(currentUser, "approvals", "approve")} />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Approvals" />
                 )
@@ -1478,7 +1510,7 @@ function AppContent() {
               </div>
               <Button
                 onClick={() => {
-                  navigate("/settings")
+                  navigate(cashierRole ? "/cashier/account" : "/settings")
                   setModal("")
                 }}
               >
@@ -1488,13 +1520,7 @@ function AppContent() {
               <button
                 type="button"
                 className="w-full mt-3 py-2 px-4 rounded-xl text-xs font-semibold text-rose-300 bg-rose-500/10 border border-rose-500/30 hover:bg-rose-500/20 transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                onClick={async () => {
-                  setStoredToken(null)
-                  setCurrentUser(null)
-                  await fetchBackendApi("auth/logout", { method: "POST" }).catch(() => {})
-                  setModal("")
-                  navigate("/login")
-                }}
+                onClick={signOut}
               >
                 Sign Out of PitPerks
               </button>

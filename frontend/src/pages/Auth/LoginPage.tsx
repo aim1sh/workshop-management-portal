@@ -201,7 +201,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-[11px] font-semibold text-[#6f7887] uppercase tracking-wider mb-1.5">
+              <label htmlFor="staff-email" className="block text-[11px] font-semibold text-[#6f7887] uppercase tracking-wider mb-1.5">
                 Staff Email Address
               </label>
               <div className="relative">
@@ -209,6 +209,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
                   <Mail size={15} />
                 </span>
                 <input
+                  id="staff-email"
                   type="email"
                   required
                   value={email}
@@ -221,7 +222,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-[11px] font-semibold text-[#6f7887] uppercase tracking-wider">
+                <label htmlFor="staff-password" className="block text-[11px] font-semibold text-[#6f7887] uppercase tracking-wider">
                   Password
                 </label>
                 <span className="text-[11px] text-[#9ca6b3]">Security Protected</span>
@@ -231,6 +232,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
                   <Lock size={15} />
                 </span>
                 <input
+                  id="staff-password"
                   type="password"
                   required
                   value={password}

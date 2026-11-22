@@ -17,8 +17,10 @@ export function DirectoryPage({
   onAdd,
   notify,
   renderAddModal,
+  allowAdd = true,
 }: {
   name: string
+  allowAdd?: boolean
   section: string
   config: typeof directories[string]
   onAdd: (r: Row) => void
@@ -68,7 +70,7 @@ export function DirectoryPage({
           <Download size={16} />
           Export CSV
         </Button>
-        {action && (
+        {allowAdd && action && (
           <Button variant="primary" onClick={() => setAdding(true)}>
             <Plus size={17} />
             {action}

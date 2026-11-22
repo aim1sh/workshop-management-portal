@@ -61,7 +61,10 @@ function resolveDatabaseConfig() {
       );
     }
 
-    const migrationUrl = (process.env.TEST_MIGRATION_DATABASE_URL || rawTestUrl).trim();
+    const explicitTestTarget = initialEnv.TEST_DATABASE_URL || initialEnv.DATABASE_URL?.includes('test');
+    const migrationUrl = explicitTestTarget && !initialEnv.TEST_MIGRATION_DATABASE_URL
+      ? rawTestUrl
+      : (process.env.TEST_MIGRATION_DATABASE_URL || rawTestUrl).trim();
     return {
       url: rawTestUrl,
       migrationUrl,

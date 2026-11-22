@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react"
 import {
-  FileText,
   Search,
   ShieldAlert,
   Eye,
   CheckCircle2,
   XCircle,
-  Building2,
   RotateCw,
 } from "lucide-react"
 import { Badge, Button, Modal, PageHeading } from "../../components/ui"
@@ -32,6 +30,7 @@ interface AuditRecord {
 export function AuditExplorerPage() {
   const [logs, setLogs] = useState<AuditRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState("")
   const [search, setSearch] = useState("")
   const [selectedDept, setSelectedDept] = useState("ALL")
   const [selectedAction, setSelectedAction] = useState("ALL")
@@ -42,17 +41,24 @@ export function AuditExplorerPage() {
   const loadAuditLogs = async () => {
     try {
       setLoading(true)
+      setLoadError("")
       let url = "/activity/audit-trail?limit=100"
       if (selectedDept !== "ALL") url += `&department=${selectedDept}`
       if (selectedAction !== "ALL") url += `&action=${selectedAction}`
 
-      const res = await fetchBackendApi(url)
-      if (res.ok) {
-        const data = await res.json()
-        setLogs(data.items || [])
-      }
+      const data = await fetchBackendApi<{ items: Array<{
+        id: string; action: string; entityType: string; entityId: string; departmentCode: string;
+        actor: { name: string; email: string }; createdAt: string; ipAddress?: string;
+        beforeState?: unknown; afterState?: unknown; metadata?: unknown;
+      }> }>(url)
+      setLogs(data.items.map((item) => ({
+        id: item.id, action: item.action, dealership_id: "", user_id: "",
+        entity_type: item.entityType, entity_id: item.entityId, department_code: item.departmentCode,
+        actor_name: item.actor.name, actor_email: item.actor.email, created_at: item.createdAt,
+        ip_address: item.ipAddress, before_state: item.beforeState, after_state: item.afterState, metadata: item.metadata,
+      })))
     } catch (err) {
-      console.error("Failed to load audit logs:", err)
+      setLoadError(err instanceof Error ? err.message : "Audit history could not be loaded.")
     } finally {
       setLoading(false)
     }
@@ -91,6 +97,11 @@ export function AuditExplorerPage() {
     { code: "DOCUMENT_UPLOADED", name: "Document Uploaded" },
     { code: "DOCUMENT_DOWNLOADED", name: "Document Downloaded" },
     { code: "DOCUMENT_ACCESS_DENIED", name: "Document Access Denied" },
+    { code: "CASHIER_SESSION_OPENED", name: "Cashier Session Opened" },
+    { code: "CASHIER_SESSION_CLOSED", name: "Cashier Session Closed" },
+    { code: "CASHIER_PAYMENT_POSTED", name: "Cashier Payment Posted" },
+    { code: "CASHIER_REFUND_COMPLETED", name: "Cashier Refund Completed" },
+    { code: "CASHIER_REVERSAL_COMPLETED", name: "Cashier Reversal Completed" },
     { code: "APPROVAL_REQUESTED", name: "Approval Requested" },
     { code: "APPROVAL_APPROVED", name: "Approval Approved" },
     { code: "APPROVAL_REJECTED", name: "Approval Rejected" },
@@ -107,6 +118,7 @@ export function AuditExplorerPage() {
           Refresh Trail
         </Button>
       </PageHeading>
+      {loadError && <p role="alert">{loadError}</p>}
 
       {/* Compliance Notice Banner in System Style */}
       <div
