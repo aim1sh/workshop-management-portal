@@ -35,6 +35,8 @@ describe('Cashier workspace against isolated PostgreSQL', () => {
     await runUp();
     await seed();
     await seedDemoAccounts();
+    await query(`UPDATE cashier_sessions SET closed_at = NOW() WHERE closed_at IS NULL`);
+    await query(`DELETE FROM stock_movements WHERE part_id = (SELECT id FROM parts WHERE barcode = '9900000005000')`);
     // Each invocation uses two new registers so a failed previous smoke can still be inspected.
     const { rows } = await query(
       `INSERT INTO cash_registers (workshop_id, code, name) VALUES ($1,$2,'API cash'),($1,$3,'API POS') RETURNING id`,

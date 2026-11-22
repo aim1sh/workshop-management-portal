@@ -223,9 +223,6 @@ router.get('/deleted-history', async (req, res, next) => {
     next(err);
   }
 });
-    next(err);
-  }
-});
 
 // GET /api/work-orders/:id
 router.get('/:id', requirePermission('work_orders', 'view'), async (req, res, next) => {
