@@ -52,10 +52,9 @@ export function ApprovalsPage({ notify }: { notify: (msg: string) => void }) {
       if (statusFilter !== "ALL") url += `status=${statusFilter}&`
       if (categoryFilter !== "ALL") url += `category=${categoryFilter}&`
 
-      const res = await fetchBackendApi(url)
-      if (res.ok) {
-        const data = await res.json()
-        setApprovals(data.items || [])
+      const res = await fetchBackendApi<{ total: number; items: ApprovalItem[] }>(url)
+      if (res?.items) {
+        setApprovals(res.items)
       }
     } catch (err) {
       console.error("Failed to load approvals:", err)
@@ -89,18 +88,13 @@ export function ApprovalsPage({ notify }: { notify: (msg: string) => void }) {
     setErrorMessage("")
 
     try {
-      const res = await fetchBackendApi(`/approvals/${selectedApproval.id}/decide`, {
+      await fetchBackendApi(`/approvals/${selectedApproval.id}/decide`, {
         method: "POST",
         body: JSON.stringify({
           decision: decisionType,
           reason: decisionReason.trim(),
         }),
       })
-
-      if (!res.ok) {
-        const errData = await res.json()
-        throw new Error(errData.error || "Failed to submit decision")
-      }
 
       notify(`Approval request ${decisionType.toUpperCase()} successfully.`)
       setSelectedApproval(null)
@@ -158,7 +152,7 @@ export function ApprovalsPage({ notify }: { notify: (msg: string) => void }) {
       >
         <ShieldCheck size={18} style={{ color: "var(--brand)", flexShrink: 0 }} />
         <div>
-          <strong style={{ color: "#665042" }}>Segregation of Duties Policy:</strong> Requesters cannot approve their own requests under any circumstance. All approval decisions require auditable explanatory remarks ($\ge 10$ characters).
+          <strong style={{ color: "#665042" }}>Segregation of Duties Policy:</strong> Requesters cannot approve their own requests under any circumstance. All approval decisions require auditable explanatory remarks (at least 10 characters).
         </div>
       </div>
 

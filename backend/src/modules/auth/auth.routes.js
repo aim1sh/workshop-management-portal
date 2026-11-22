@@ -8,6 +8,7 @@ import { config } from '../../config/index.js';
 import { validate } from '../../middleware/validate.js';
 import { AuthError, ValidationError } from '../../shared/errors.js';
 import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requireAuth } from '../../middleware/auth.js';
+import { logAudit } from '../../middleware/audit.js';
 
 const router = Router();
 
@@ -101,6 +102,20 @@ router.post('/login', validate(loginSchema), async (req, res, next) => {
       maxAge: 15 * 60 * 1000,
     });
 
+    // Log login to immutable audit trail
+    await logAudit({
+      workshopId,
+      dealershipId: req.dealershipId || workshopId,
+      departmentCode: req.departmentCode || 'DEP-ACC',
+      actorId: user.id,
+      action: 'LOGIN',
+      entityType: 'user',
+      entityId: user.id,
+      afterState: { email: user.email, role: user.role || 'technician' },
+      metadata: { role: user.role || 'technician', email: user.email },
+      ipAddress: req.ip || req.connection?.remoteAddress,
+    });
+
     res.json({
       token,
       refreshToken,
@@ -122,6 +137,20 @@ router.post('/logout', async (req, res, next) => {
     const token = req.body?.refreshToken;
     if (token) {
       await query('DELETE FROM refresh_sessions WHERE token_hash = $1', [token]).catch(() => {});
+    }
+    if (req.user?.id) {
+      await logAudit({
+        workshopId: req.workshopId || DEFAULT_WORKSHOP_ID,
+        dealershipId: req.dealershipId || req.workshopId || DEFAULT_WORKSHOP_ID,
+        departmentCode: req.departmentCode || 'DEP-ACC',
+        actorId: req.user.id,
+        action: 'LOGOUT',
+        entityType: 'user',
+        entityId: req.user.id,
+        afterState: { email: req.user.email },
+        metadata: { email: req.user.email },
+        ipAddress: req.ip || req.connection?.remoteAddress,
+      });
     }
     res.clearCookie('access_token');
     res.json({ success: true, message: 'Logged out successfully' });

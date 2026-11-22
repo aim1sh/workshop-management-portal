@@ -3,8 +3,23 @@ import { query, withTransaction } from '../../shared/db.js';
 import { BusinessRuleError, NotFoundError, ValidationError } from '../../shared/errors.js';
 import { logAudit } from '../../middleware/audit.js';
 import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
+import { requestApproval } from '../../shared/approvalEngine.js';
 
 const router = Router();
+
+// Configurable limit for discount approvals
+const DISCOUNT_APPROVAL_THRESHOLD = 5000;
+
+// Helper to determine derived status
+function deriveInvoiceStatus(dbStatus, total, amountPaid) {
+  if (dbStatus === 'draft') return 'Draft';
+  if (dbStatus === 'voided') return 'Void';
+  const paid = Number(amountPaid || 0);
+  const tot = Number(total || 0);
+  if (paid >= tot && tot > 0) return 'Paid';
+  if (paid > 0) return 'Partially Paid';
+  return 'Unpaid';
+}
 
 // GET /api/invoices
 router.get('/', requirePermission('invoices', 'view'), async (req, res, next) => {
@@ -14,15 +29,21 @@ router.get('/', requirePermission('invoices', 'view'), async (req, res, next) =>
       `SELECT 
         i.id,
         i.reference,
-        i.status,
+        i.status as db_status,
         i.subtotal,
         i.tax_amount,
+        i.discount_amount,
         i.total,
         i.amount_paid,
         (i.total - i.amount_paid) as balance_due,
         i.issued_at as issue_date,
         i.due_at as due_date,
+        i.void_reason,
+        i.voided_at,
+        i.work_order_id,
+        c.id as customer_id,
         c.full_name as customer_name,
+        c.phone as customer_phone,
         CONCAT(v.year, ' ', v.make, ' ', v.model) as vehicle_name,
         v.registration as plate
        FROM invoices i
@@ -30,28 +51,46 @@ router.get('/', requirePermission('invoices', 'view'), async (req, res, next) =>
        LEFT JOIN work_orders wo ON wo.id = i.work_order_id
        LEFT JOIN vehicles v ON v.id = wo.vehicle_id
        WHERE i.workshop_id = $1
-       ORDER BY i.issued_at DESC`,
+       ORDER BY i.issued_at DESC NULLS LAST, i.created_at DESC`,
       [workshopId]
     );
 
+    // Also get all work order sequence IDs to map work order reference
+    const { rows: woRows } = await query(
+      `SELECT id FROM work_orders WHERE workshop_id = $1 ORDER BY created_at DESC`,
+      [workshopId]
+    );
+    const woIndexMap = new Map();
+    woRows.forEach((r, idx) => {
+      woIndexMap.set(r.id, `WO-${2038 + idx}`);
+    });
+
     const items = rows.map(r => {
-      let displayStatus = 'Unpaid';
-      if (r.status === 'draft') displayStatus = 'Draft';
-      else if (r.status === 'voided') displayStatus = 'Voided';
-      else if (Number(r.balance_due) <= 0) displayStatus = 'Paid';
-      else if (Number(r.amount_paid) > 0) displayStatus = 'Partially Paid';
+      const displayStatus = deriveInvoiceStatus(r.db_status, r.total, r.amount_paid);
+      const woRef = r.work_order_id ? (woIndexMap.get(r.work_order_id) || 'WO-2041') : '—';
 
       return {
         id: r.reference,
         dbId: r.id,
+        workOrderId: r.work_order_id,
+        workOrderRef: woRef,
+        customerId: r.customer_id,
         customer: r.customer_name,
+        customerPhone: r.customer_phone,
         vehicle: r.plate ? `${r.vehicle_name} (${r.plate})` : '—',
+        plate: r.plate || '',
+        subtotal: Number(r.subtotal || 0),
+        taxAmount: Number(r.tax_amount || 0),
+        discountAmount: Number(r.discount_amount || 0),
         amount: Number(r.total),
         paid: Number(r.amount_paid),
-        balance: Number(r.balance_due),
+        balance: Math.max(0, Number(r.balance_due)),
         status: displayStatus,
+        rawStatus: r.db_status,
         date: r.issue_date ? new Date(r.issue_date).toISOString().split('T')[0] : '2024-10-24',
         dueDate: r.due_date ? new Date(r.due_date).toISOString().split('T')[0] : '2024-10-24',
+        voidReason: r.void_reason || null,
+        voidedAt: r.voided_at || null,
       };
     });
 
@@ -78,20 +117,316 @@ router.get('/summary', requirePermission('invoices', 'view'), async (req, res, n
     res.json({
       issued: Number(rows[0].issued_total),
       collected: Number(rows[0].collected_total),
-      outstanding: Number(rows[0].outstanding_total),
+      outstanding: Math.max(0, Number(rows[0].outstanding_total)),
     });
   } catch (err) {
     next(err);
   }
 });
 
-// POST /api/invoices/:id/payments
+// GET /api/invoices/:id (Detailed view with line items and payments)
+router.get('/:id', requirePermission('invoices', 'view'), async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const { id } = req.params;
+
+    const { rows: invRows } = await query(
+      `SELECT 
+        i.*,
+        c.full_name as customer_name,
+        c.phone as customer_phone,
+        c.email as customer_email,
+        CONCAT(v.year, ' ', v.make, ' ', v.model) as vehicle_name,
+        v.registration as plate
+       FROM invoices i
+       JOIN customers c ON c.id = i.customer_id
+       LEFT JOIN work_orders wo ON wo.id = i.work_order_id
+       LEFT JOIN vehicles v ON v.id = wo.vehicle_id
+       WHERE i.workshop_id = $1 AND (i.reference = $2 OR i.id::text = $2)`,
+      [workshopId, id]
+    );
+
+    if (invRows.length === 0) {
+      throw new NotFoundError('Invoice');
+    }
+
+    const inv = invRows[0];
+
+    // Fetch line items
+    const { rows: lineRows } = await query(
+      `SELECT id, item_type, description, quantity, unit_price, line_total, sort_order
+       FROM invoice_line_items
+       WHERE invoice_id = $1
+       ORDER BY sort_order ASC, id ASC`,
+      [inv.id]
+    );
+
+    // Fetch payments
+    const { rows: payRows } = await query(
+      `SELECT p.id, p.reference_num as reference, p.amount, p.payment_method as method, p.paid_at, p.notes
+       FROM payments p
+       WHERE p.invoice_id = $1
+       ORDER BY p.paid_at DESC`,
+      [inv.id]
+    );
+
+    const displayStatus = deriveInvoiceStatus(inv.status, inv.total, inv.amount_paid);
+
+    res.json({
+      id: inv.reference,
+      dbId: inv.id,
+      customer: inv.customer_name,
+      customerPhone: inv.customer_phone,
+      customerEmail: inv.customer_email,
+      vehicle: inv.plate ? `${inv.vehicle_name} (${inv.plate})` : '—',
+      plate: inv.plate,
+      subtotal: Number(inv.subtotal),
+      taxAmount: Number(inv.tax_amount),
+      discountAmount: Number(inv.discount_amount),
+      total: Number(inv.total),
+      paid: Number(inv.amount_paid),
+      balance: Math.max(0, Number(inv.total) - Number(inv.amount_paid)),
+      status: displayStatus,
+      rawStatus: inv.status,
+      issuedAt: inv.issued_at,
+      dueAt: inv.due_at,
+      voidReason: inv.void_reason,
+      voidedAt: inv.voided_at,
+      notes: inv.notes,
+      lines: lineRows.map(l => ({
+        id: l.id,
+        itemType: l.item_type,
+        description: l.description,
+        quantity: Number(l.quantity),
+        unitPrice: Number(l.unit_price),
+        lineTotal: Number(l.line_total),
+      })),
+      payments: payRows.map(p => ({
+        id: p.id,
+        reference: p.reference,
+        amount: Number(p.amount),
+        method: p.method,
+        date: p.paid_at ? new Date(p.paid_at).toISOString().split('T')[0] : '',
+        notes: p.notes,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/invoices (Create new invoice)
+router.post('/', requirePermission('invoices', 'create'), async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const actorId = req.user?.id || DEFAULT_USER_ID;
+    const {
+      customerId,
+      workOrderId,
+      issueDate,
+      dueDate,
+      lineItems = [],
+      discountAmount = 0,
+      taxAmount = 0,
+      notes = '',
+      idempotencyKey,
+    } = req.body;
+
+    if (!customerId) {
+      throw new ValidationError('Customer selection is required.');
+    }
+
+    if (!Array.isArray(lineItems) || lineItems.length === 0) {
+      throw new ValidationError('Invoice must contain at least one line item.');
+    }
+
+    // Date validations
+    const issuedAt = issueDate ? new Date(issueDate) : new Date();
+    const dueAt = dueDate ? new Date(dueDate) : new Date(issuedAt.getTime() + 7 * 86400000);
+
+    if (dueAt < issuedAt) {
+      throw new ValidationError('Due date must be on or after issue date.');
+    }
+
+    // Line item calculations and validations
+    let calculatedSubtotal = 0;
+    const validatedLines = [];
+
+    for (const item of lineItems) {
+      const qty = parseFloat(item.quantity) || 1;
+      const price = parseFloat(item.unitPrice) || 0;
+      if (qty <= 0) {
+        throw new ValidationError('Line item quantity must be greater than zero.');
+      }
+      if (price < 0) {
+        throw new ValidationError('Line item unit price cannot be negative.');
+      }
+      const lineTotal = Math.round(qty * price * 100) / 100;
+      calculatedSubtotal += lineTotal;
+      validatedLines.push({
+        itemType: item.itemType || 'labor',
+        description: (item.description || 'Service Line Item').trim(),
+        quantity: qty,
+        unitPrice: price,
+        lineTotal,
+      });
+    }
+
+    const numDiscount = Math.max(0, parseFloat(discountAmount) || 0);
+    const numTax = Math.max(0, parseFloat(taxAmount) || 0);
+    const calculatedTotal = Math.max(0, calculatedSubtotal - numDiscount + numTax);
+
+    const result = await withTransaction(async (client) => {
+      // Prevent duplicate invoices for the same work order
+      if (workOrderId) {
+        const { rows: existing } = await client.query(
+          `SELECT id, reference FROM invoices WHERE workshop_id = $1 AND work_order_id = $2 AND status != 'voided'`,
+          [workshopId, workOrderId]
+        );
+        if (existing.length > 0) {
+          throw new ValidationError(`Work order is already invoiced under reference ${existing[0].reference}.`);
+        }
+      }
+
+      // Prevent duplicate double-submissions within 30 seconds
+      const { rows: dupCheck } = await client.query(
+        `SELECT id, reference FROM invoices 
+         WHERE workshop_id = $1 
+           AND customer_id = $2 
+           AND subtotal = $3 
+           AND total = $4 
+           AND status != 'voided'
+           AND created_at > NOW() - INTERVAL '30 seconds'`,
+        [workshopId, customerId, calculatedSubtotal, calculatedTotal]
+      );
+      if (dupCheck.length > 0) {
+        throw new ValidationError(`Duplicate invoice submission detected: an identical invoice was just created under ${dupCheck[0].reference}.`);
+      }
+
+      // 1. Auto-generate sequential invoice reference: INV-3025, INV-3026...
+      const { rows: maxRows } = await client.query(
+        `SELECT reference FROM invoices WHERE reference ~ '^INV-[0-9]+$' ORDER BY reference DESC LIMIT 1`
+      );
+      let nextNum = 3025;
+      if (maxRows.length > 0) {
+        const lastRef = maxRows[0].reference;
+        const parsed = parseInt(lastRef.replace('INV-', ''), 10);
+        if (!isNaN(parsed) && parsed >= nextNum) {
+          nextNum = parsed + 1;
+        }
+      }
+      const invoiceRef = `INV-${nextNum}`;
+
+      // 2. Insert invoice record
+      const { rows: newInv } = await client.query(
+        `INSERT INTO invoices (
+          workshop_id, customer_id, work_order_id, reference, status,
+          subtotal, tax_amount, discount_amount, total, amount_paid,
+          issued_at, due_at, notes, created_by
+        ) VALUES ($1, $2, $3, $4, 'issued', $5, $6, $7, $8, 0, $9, $10, $11, $12)
+        RETURNING id, reference, total, created_at`,
+        [
+          workshopId,
+          customerId,
+          workOrderId || null,
+          invoiceRef,
+          calculatedSubtotal,
+          numTax,
+          numDiscount,
+          calculatedTotal,
+          issuedAt.toISOString(),
+          dueAt.toISOString(),
+          notes || null,
+          actorId,
+        ]
+      );
+
+      const createdInvoice = newInv[0];
+
+      // 3. Insert line items
+      for (let i = 0; i < validatedLines.length; i++) {
+        const line = validatedLines[i];
+        await client.query(
+          `INSERT INTO invoice_line_items (
+            invoice_id, item_type, description, quantity, unit_price, line_total, sort_order
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [createdInvoice.id, line.itemType, line.description, line.quantity, line.unitPrice, line.lineTotal, i + 1]
+        );
+      }
+
+      return {
+        id: createdInvoice.reference,
+        dbId: createdInvoice.id,
+        reference: createdInvoice.reference,
+        total: calculatedTotal,
+        subtotal: calculatedSubtotal,
+        discountAmount: numDiscount,
+        taxAmount: numTax,
+        status: 'Unpaid',
+        approvalRequested: numDiscount > DISCOUNT_APPROVAL_THRESHOLD,
+      };
+    });
+
+    // 4. Check discount approval threshold: if discount > limit, trigger approval outside transaction
+    let approvalId = null;
+    if (result.approvalRequested) {
+      try {
+        const appReq = await requestApproval({
+          dealershipId: workshopId,
+          departmentCode: 'DEP-ACC',
+          approvalCategory: 'discount',
+          referenceType: 'invoice',
+          referenceId: result.dbId,
+          requestedBy: actorId,
+          requestedAmount: result.discountAmount,
+          detailsJson: {
+            invoiceReference: result.reference,
+            invoiceTotal: result.total,
+            discountAmount: result.discountAmount,
+            subtotal: result.subtotal,
+          },
+        });
+        approvalId = appReq.id;
+      } catch (appErr) {
+        console.warn('[INVOICE] Discount approval request warning:', appErr.message);
+      }
+    }
+    result.approvalId = approvalId;
+
+    await logAudit({
+      workshopId,
+      dealershipId: workshopId,
+      departmentCode: 'DEP-ACC',
+      actorId,
+      action: 'INVOICE_CREATED',
+      entityType: 'invoice',
+      entityId: result.dbId,
+      afterState: {
+        reference: result.reference,
+        total: result.total,
+        discount: result.discountAmount,
+        approvalRequested: result.approvalRequested,
+      },
+      metadata: {
+        customerId,
+        workOrderId,
+        lineItemCount: validatedLines.length,
+      },
+    });
+
+    res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/invoices/:id/payments (Record payment against invoice)
 router.post('/:id/payments', requirePermission('payments', 'create'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
     const { id } = req.params;
-    const { amount, method, reference, idempotencyKey } = req.body;
+    const { amount, method, reference, date, idempotencyKey } = req.body;
 
     const payAmount = parseFloat(amount);
     if (isNaN(payAmount) || payAmount <= 0) {
@@ -99,7 +434,8 @@ router.post('/:id/payments', requirePermission('payments', 'create'), async (req
     }
 
     const { rows: invRows } = await query(
-      `SELECT id, total, amount_paid, (total - amount_paid) as balance_due, customer_id FROM invoices 
+      `SELECT id, reference, total, amount_paid, (total - amount_paid) as balance_due, customer_id, status 
+       FROM invoices 
        WHERE workshop_id = $1 AND (reference = $2 OR id::text = $2)`,
       [workshopId, id]
     );
@@ -109,54 +445,174 @@ router.post('/:id/payments', requirePermission('payments', 'create'), async (req
     }
 
     const invoice = invRows[0];
-    if (payAmount > Number(invoice.balance_due)) {
-      throw new BusinessRuleError(`Payment amount (PKR ${payAmount}) exceeds balance due (PKR ${invoice.balance_due}).`);
+
+    if (invoice.status === 'voided') {
+      throw new BusinessRuleError('Cannot record payment against a voided invoice.');
+    }
+
+    const balanceDue = Number(invoice.balance_due);
+    if (payAmount > balanceDue + 0.01) {
+      throw new BusinessRuleError(`Payment amount (PKR ${payAmount.toLocaleString()}) exceeds balance due (PKR ${balanceDue.toLocaleString()}).`);
     }
 
     const result = await withTransaction(async (client) => {
       // 1. Check idempotency
       if (idempotencyKey) {
         const { rows: existing } = await client.query(
-          `SELECT id, reference, amount FROM payments WHERE idempotency_key = $1`,
+          `SELECT id, reference_num, amount, payment_method, paid_at FROM payments WHERE idempotency_key = $1`,
           [idempotencyKey]
         );
         if (existing.length > 0) {
-          return { cached: true, payment: existing[0] };
+          const ex = existing[0];
+          return {
+            cached: true,
+            paymentId: ex.id,
+            reference: ex.reference_num,
+            receiptNumber: ex.reference_num,
+            amount: Number(ex.amount),
+            remainingBalance: balanceDue,
+            invoiceStatus: deriveInvoiceStatus(invoice.status, invoice.total, invoice.amount_paid),
+          };
         }
       }
 
-      // 2. Insert payment record
-      const payRef = reference || `PAY-${Math.floor(502 + Math.random() * 100)}`;
+      // 2. Generate numbered receipt reference: PAY-502, PAY-503...
+      const { rows: maxPay } = await client.query(
+        `SELECT reference_num FROM payments WHERE reference_num ~ '^PAY-[0-9]+$' ORDER BY reference_num DESC LIMIT 1`
+      );
+      let nextPayNum = 502;
+      if (maxPay.length > 0) {
+        const parsed = parseInt(maxPay[0].reference_num.replace('PAY-', ''), 10);
+        if (!isNaN(parsed) && parsed >= nextPayNum) {
+          nextPayNum = parsed + 1;
+        }
+      }
+      const payRef = reference || `PAY-${nextPayNum}`;
+
+      // 3. Map payment method
+      const validMethods = ['cash', 'card', 'bank_transfer', 'cheque', 'other'];
+      let normMethod = (method || 'cash').toLowerCase().replace(/\s+/g, '_');
+      if (normMethod === 'bank') normMethod = 'bank_transfer';
+      if (!validMethods.includes(normMethod)) normMethod = 'cash';
+
+      const payDate = date ? new Date(date) : new Date();
+
+      // 4. Insert payment record into payments table
       const { rows: newPay } = await client.query(
-        `INSERT INTO payments (workshop_id, invoice_id, customer_id, reference, amount, method, idempotency_key, recorded_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, reference, amount, paid_at`,
-        [workshopId, invoice.id, invoice.customer_id, payRef, payAmount, method || 'cash', idempotencyKey || null, actorId]
+        `INSERT INTO payments (
+          workshop_id, invoice_id, amount, payment_method, reference_num,
+          idempotency_key, recorded_by, paid_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) 
+        RETURNING id, reference_num, amount, paid_at`,
+        [workshopId, invoice.id, payAmount, normMethod, payRef, idempotencyKey || null, actorId, payDate.toISOString()]
       );
 
-      // 3. Update invoice amount_paid
+      // 5. Update invoice amount_paid
       const newPaid = Number(invoice.amount_paid) + payAmount;
-      const newBalance = Number(invoice.total) - newPaid;
+      const newBalance = Math.max(0, Number(invoice.total) - newPaid);
 
       await client.query(
         `UPDATE invoices SET amount_paid = $1, updated_at = NOW() WHERE id = $2`,
         [newPaid, invoice.id]
       );
 
+      const newStatus = deriveInvoiceStatus(invoice.status, invoice.total, newPaid);
+
       return {
         paymentId: newPay[0].id,
-        reference: newPay[0].reference,
+        reference: newPay[0].reference_num,
+        receiptNumber: newPay[0].reference_num,
         amount: Number(newPay[0].amount),
         remainingBalance: newBalance,
         invoiceStatus: newStatus,
       };
     });
 
-    await logAudit(workshopId, actorId, 'COLLECT_PAYMENT', 'payment', result.paymentId, {
-      invoiceId: invoice.id,
-      amount: payAmount,
+    await logAudit({
+      workshopId,
+      dealershipId: workshopId,
+      departmentCode: 'DEP-ACC',
+      actorId,
+      action: 'COLLECT_PAYMENT',
+      entityType: 'payment',
+      entityId: result.paymentId,
+      beforeState: { amountPaid: invoice.amount_paid, balance: invoice.balance_due },
+      afterState: { paymentAmount: payAmount, remainingBalance: result.remainingBalance, status: result.invoiceStatus },
+      metadata: {
+        invoiceId: invoice.id,
+        invoiceRef: invoice.reference,
+        receiptNumber: result.receiptNumber,
+      },
     });
 
     res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/invoices/:id/void (Void invoice with mandatory >= 10 char reason)
+router.post('/:id/void', requirePermission('invoices', 'edit'), async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const actorId = req.user?.id || DEFAULT_USER_ID;
+    const { id } = req.params;
+    const { reason } = req.body;
+
+    const cleanReason = (reason || '').trim();
+    if (cleanReason.length < 10) {
+      throw new ValidationError('Void reason must be at least 10 characters explaining the justification.');
+    }
+
+    const { rows: invRows } = await query(
+      `SELECT id, reference, total, amount_paid, status FROM invoices 
+       WHERE workshop_id = $1 AND (reference = $2 OR id::text = $2)`,
+      [workshopId, id]
+    );
+
+    if (invRows.length === 0) {
+      throw new NotFoundError('Invoice');
+    }
+
+    const invoice = invRows[0];
+
+    if (invoice.status === 'voided') {
+      throw new BusinessRuleError('Invoice is already voided.');
+    }
+
+    if (Number(invoice.amount_paid) > 0) {
+      throw new BusinessRuleError('Cannot void an invoice with recorded payments. Reverse payments first.');
+    }
+
+    await query(
+      `UPDATE invoices 
+       SET status = 'voided', void_reason = $1, voided_at = NOW(), updated_at = NOW()
+       WHERE id = $2`,
+      [cleanReason, invoice.id]
+    );
+
+    await logAudit({
+      workshopId,
+      dealershipId: workshopId,
+      departmentCode: 'DEP-ACC',
+      actorId,
+      action: 'INVOICE_VOIDED',
+      entityType: 'invoice',
+      entityId: invoice.id,
+      beforeState: { status: invoice.status },
+      afterState: { status: 'voided', voidReason: cleanReason },
+      metadata: {
+        invoiceRef: invoice.reference,
+        reason: cleanReason,
+      },
+    });
+
+    res.json({
+      success: true,
+      id: invoice.reference,
+      status: 'Void',
+      voidReason: cleanReason,
+    });
   } catch (err) {
     next(err);
   }

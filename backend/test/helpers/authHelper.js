@@ -17,14 +17,20 @@ export const TEST_USERS = {
     email: 'usman@autocare.example',
     fullName: 'Usman Shah',
   },
+  accounts_manager: {
+    id: '00000000-0000-0000-0000-000000000017',
+    email: 'omair@autocare.example',
+    fullName: 'Omair Farooq',
+  },
 };
 
 export function generateTestToken(user = TEST_USERS.owner, expiresIn = '1h') {
+  const userObj = typeof user === 'string' ? (TEST_USERS[user] || TEST_USERS.owner) : user;
   return jwt.sign(
     {
-      id: user.id,
-      email: user.email,
-      fullName: user.fullName,
+      id: userObj.id,
+      email: userObj.email,
+      fullName: userObj.fullName,
     },
     config.jwt.accessSecret,
     { expiresIn }

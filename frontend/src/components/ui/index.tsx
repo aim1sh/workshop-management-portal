@@ -144,6 +144,7 @@ export function FilterBar({
   status,
   setStatus,
   statuses,
+  placeholder = "Search by name, registration or reference...",
   children,
 }: {
   search: string
@@ -151,6 +152,7 @@ export function FilterBar({
   status: string
   setStatus: (s: string) => void
   statuses: string[]
+  placeholder?: string
   children?: ReactNode
 }) {
   return (
@@ -159,7 +161,7 @@ export function FilterBar({
         <Search size={17} />
         <input
           aria-label="Search records"
-          placeholder="Search by name, registration or reference..."
+          placeholder={placeholder}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />

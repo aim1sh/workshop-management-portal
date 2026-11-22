@@ -29,6 +29,7 @@
     "test:db:reset": "NODE_ENV=test node src/db/migrate.js reset"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.5.17",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",

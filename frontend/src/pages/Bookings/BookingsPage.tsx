@@ -14,11 +14,13 @@ export function BookingsPage({
   setBookings,
   open,
   notify,
+  canCreate = true,
 }: {
   bookings: Booking[]
   setBookings: (b: Booking[]) => void
   open: (s: string) => void
   notify: (s: string) => void
+  canCreate?: boolean
 }) {
   const [view, setView] = useState("Agenda")
   const [search, setSearch] = useState("")
@@ -56,12 +58,14 @@ export function BookingsPage({
         title="Bookings"
         description="A well-planned day starts with a clear schedule."
       >
-        <Link to="/bookings/new">
-          <Button variant="primary">
-            <Plus size={17} />
-            New Booking
-          </Button>
-        </Link>
+        {canCreate !== false && (
+          <Link to="/bookings/new">
+            <Button variant="primary">
+              <Plus size={17} />
+              New Booking
+            </Button>
+          </Link>
+        )}
       </PageHeading>
       <div className="card">
         <div className="calendar-toolbar">

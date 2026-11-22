@@ -73,8 +73,8 @@ const IDS = {
   offer_2:    '00000000-0000-0000-0000-0000000000b1',
 };
 
-async function seed() {
-  const pool = getSeedPool();
+async function seed(externalPool = null) {
+  const pool = externalPool || getSeedPool();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -319,7 +319,9 @@ async function seed() {
     throw err;
   } finally {
     client.release();
-    await pool.end();
+    if (!externalPool && pool.end) {
+      await pool.end();
+    }
   }
 }
 

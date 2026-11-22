@@ -16,12 +16,16 @@ export function DirectoryPage({
   config,
   onAdd,
   notify,
+  canCreate = true,
+  searchPlaceholder,
 }: {
   name: string
   section: string
   config: typeof directories[string]
   onAdd: (r: Row) => void
   notify: (s: string) => void
+  canCreate?: boolean
+  searchPlaceholder?: string
 }) {
   const [search, setSearch] = useState("")
   const [status, setStatus] = useState(
@@ -66,7 +70,7 @@ export function DirectoryPage({
           <Download size={16} />
           Export CSV
         </Button>
-        {action && (
+        {action && canCreate !== false && (
           <Button variant="primary" onClick={() => setAdding(true)}>
             <Plus size={17} />
             {action}
@@ -80,6 +84,7 @@ export function DirectoryPage({
           status={status}
           setStatus={setStatus}
           statuses={statuses}
+          placeholder={searchPlaceholder}
         />
         <div className="table-scroll">
           <table>
@@ -176,7 +181,7 @@ export function DirectoryPage({
             }}
           >
             <p className="muted">
-              Add a record to this illustrative workspace session.
+              Add a new record to the workshop database.
             </p>
             <div className="form-grid">
               {columns.map((c) => (

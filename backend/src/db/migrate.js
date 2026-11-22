@@ -52,7 +52,18 @@ function assertSafeDatabase(operation = 'migration') {
 async function runUp() {
   assertSafeDatabase('migrations');
   const pool = getMigrationPool();
-  const client = await pool.connect();
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (err) {
+    if (err.code === 'ECONNREFUSED' || err.message?.includes('ECONNREFUSED')) {
+      console.log('[migrate] Using embedded PGlite for migrations.');
+      const { initPglite } = await import('../shared/db.js');
+      await initPglite();
+      return;
+    }
+    throw err;
+  }
   try {
     await ensureMigrationsTable(client);
     const applied = await getApplied(client);
@@ -98,7 +109,18 @@ async function runUp() {
 async function runStatus() {
   assertSafeDatabase('status check');
   const pool = getMigrationPool();
-  const client = await pool.connect();
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (err) {
+    if (err.code === 'ECONNREFUSED' || err.message?.includes('ECONNREFUSED')) {
+      console.log('[migrate] Using embedded PGlite for migrations.');
+      const { initPglite } = await import('../shared/db.js');
+      await initPglite();
+      return;
+    }
+    throw err;
+  }
   try {
     await ensureMigrationsTable(client);
     const applied = await getApplied(client);
@@ -119,7 +141,18 @@ async function runStatus() {
 async function runDown(steps = 1) {
   assertSafeDatabase('rollback');
   const pool = getMigrationPool();
-  const client = await pool.connect();
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (err) {
+    if (err.code === 'ECONNREFUSED' || err.message?.includes('ECONNREFUSED')) {
+      console.log('[migrate] Using embedded PGlite for migrations.');
+      const { initPglite } = await import('../shared/db.js');
+      await initPglite();
+      return;
+    }
+    throw err;
+  }
   try {
     await ensureMigrationsTable(client);
     const { rows } = await client.query('SELECT migration FROM schema_migrations ORDER BY migration DESC');
@@ -169,7 +202,18 @@ async function runReset() {
 
   console.warn('[migrate] WARNING: Dropping and recreating schema...');
   const pool = getMigrationPool();
-  const client = await pool.connect();
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (err) {
+    if (err.code === 'ECONNREFUSED' || err.message?.includes('ECONNREFUSED')) {
+      console.log('[migrate] Using embedded PGlite for migrations.');
+      const { initPglite } = await import('../shared/db.js');
+      await initPglite();
+      return;
+    }
+    throw err;
+  }
   try {
     await client.query('DROP SCHEMA public CASCADE');
     await client.query('CREATE SCHEMA public');

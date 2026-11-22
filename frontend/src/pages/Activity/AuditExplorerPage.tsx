@@ -8,6 +8,7 @@ import {
   XCircle,
   Building2,
   RotateCw,
+  Download,
 } from "lucide-react"
 import { Badge, Button, Modal, PageHeading } from "../../components/ui"
 import { fetchBackendApi } from "../../api/client"
@@ -42,20 +43,64 @@ export function AuditExplorerPage() {
   const loadAuditLogs = async () => {
     try {
       setLoading(true)
-      let url = "/activity/audit-trail?limit=100"
+      let url = "activity/audit-trail?limit=150"
       if (selectedDept !== "ALL") url += `&department=${selectedDept}`
       if (selectedAction !== "ALL") url += `&action=${selectedAction}`
 
-      const res = await fetchBackendApi(url)
-      if (res.ok) {
-        const data = await res.json()
-        setLogs(data.items || [])
+      const res = await fetchBackendApi<{ total?: number; items?: AuditRecord[] }>(url)
+      if (res && Array.isArray(res.items)) {
+        setLogs(res.items)
+      } else if (Array.isArray(res)) {
+        setLogs(res)
+      } else {
+        setLogs([])
       }
     } catch (err) {
       console.error("Failed to load audit logs:", err)
     } finally {
       setLoading(false)
     }
+  }
+
+  const exportCsv = () => {
+    if (filteredLogs.length === 0) return
+    const headers = [
+      "ID",
+      "Timestamp",
+      "Department",
+      "User / Actor",
+      "Email / ID",
+      "Action",
+      "Entity Type",
+      "Entity ID",
+      "Before State",
+      "After State",
+      "IP Address",
+    ]
+    const escape = (val: any) => {
+      if (val === null || val === undefined) return '""'
+      const str = typeof val === "object" ? JSON.stringify(val) : String(val)
+      return `"${str.replace(/"/g, '""')}"`
+    }
+    const rows = filteredLogs.map((log) => [
+      escape(log.id),
+      escape(log.created_at),
+      escape(log.department_code),
+      escape(log.actor_name || "System"),
+      escape(log.actor_email || log.user_id),
+      escape(log.action),
+      escape(log.entity_type),
+      escape(log.entity_id),
+      escape(log.before_state),
+      escape(log.after_state),
+      escape(log.ip_address),
+    ])
+    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n")
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(blob)
+    link.download = `audit-trail-${new Date().toISOString().split("T")[0]}.csv`
+    link.click()
   }
 
   useEffect(() => {
@@ -86,11 +131,16 @@ export function AuditExplorerPage() {
   const actions = [
     { code: "ALL", name: "All Actions" },
     { code: "LOGIN", name: "User Sign-In" },
+    { code: "LOGOUT", name: "User Sign-Out" },
+    { code: "PAGE_VIEW", name: "Page View" },
+    { code: "ACCESS_DENIED", name: "Access Denied (403)" },
+    { code: "INVOICE_CREATED", name: "Invoice Created" },
+    { code: "INVOICE_VOIDED", name: "Invoice Voided" },
+    { code: "COLLECT_PAYMENT", name: "Payment Recorded" },
+    { code: "EXPENSE_RECORDED", name: "Expense Recorded" },
+    { code: "EXPENSE_REVERSED", name: "Expense Reversed" },
     { code: "BOOKING_CREATED", name: "Booking Created" },
-    { code: "WORK_ORDER_STATUS_CHANGED", name: "Work Order Transition" },
-    { code: "DOCUMENT_UPLOADED", name: "Document Uploaded" },
-    { code: "DOCUMENT_DOWNLOADED", name: "Document Downloaded" },
-    { code: "DOCUMENT_ACCESS_DENIED", name: "Document Access Denied" },
+    { code: "TRANSITION_WORK_ORDER", name: "Work Order Transition" },
     { code: "APPROVAL_REQUESTED", name: "Approval Requested" },
     { code: "APPROVAL_APPROVED", name: "Approval Approved" },
     { code: "APPROVAL_REJECTED", name: "Approval Rejected" },
@@ -102,6 +152,10 @@ export function AuditExplorerPage() {
         title="Immutable Audit Trail & Forensics"
         description="Engine-level append-only PostgreSQL ledger with trigger-protected immutability and visual before-and-after diffs."
       >
+        <Button onClick={exportCsv}>
+          <Download size={15} />
+          Export (CSV)
+        </Button>
         <Button variant="secondary" onClick={loadAuditLogs}>
           <RotateCw size={15} />
           Refresh Trail

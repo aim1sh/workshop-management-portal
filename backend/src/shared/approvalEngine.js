@@ -8,6 +8,7 @@ export const VALID_APPROVAL_CATEGORIES = [
   'write_off',
   'credit_limit',
   'purchase_order',
+  'expense',
 ];
 
 export const VALID_DECISIONS = ['approved', 'rejected'];
