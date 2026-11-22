@@ -56,6 +56,7 @@ import { useIdleTimeout } from "./hooks/useIdleTimeout"
 import { OverviewPage } from "./pages/Overview/OverviewPage"
 import { BookingsPage } from "./pages/Bookings/BookingsPage"
 import { NewBookingPage } from "./pages/Bookings/NewBookingPage"
+import { BookingDetailPage } from "./pages/Bookings/BookingDetailPage"
 import { WorkboardPage } from "./pages/Workboard/WorkboardPage"
 import { WorkOrdersPage } from "./pages/WorkOrders/WorkOrdersPage"
 import { NewWorkOrderPage } from "./pages/WorkOrders/NewWorkOrderPage"
@@ -606,6 +607,8 @@ function AppContent() {
       ? "Cashier workspace"
       : location.pathname === "/bookings/new"
       ? "New Booking"
+      : location.pathname.startsWith("/bookings/")
+      ? "Booking Details"
       : location.pathname === "/work-orders/new"
         ? "New Work Order"
         : allNav.find((n) => n[1] === location.pathname)?.[0] ||
@@ -866,6 +869,12 @@ function AppContent() {
                 <ChevronRight size={12} />
                 <strong>New Booking</strong>
               </>
+            ) : location.pathname.startsWith("/bookings/") ? (
+              <>
+                <Link to="/bookings">Bookings</Link>
+                <ChevronRight size={12} />
+                <strong>Booking Details</strong>
+              </>
             ) : location.pathname === "/work-orders/new" ? (
               <>
                 <Link to="/work-orders">Work Orders</Link>
@@ -1038,6 +1047,22 @@ function AppContent() {
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Bookings" />
+                )
+              }
+            />
+            <Route
+              path="/bookings/:id"
+              element={
+                hasPermission(currentUser, "bookings", "view") ? (
+                  <BookingDetailPage
+                    bookings={bookings}
+                    setBookings={setBookings}
+                    notify={notify}
+                    currentUser={currentUser}
+                    technicians={technicians}
+                  />
+                ) : (
+                  <AccessDenied user={currentUser} resourceName="Booking Details" />
                 )
               }
             />

@@ -1,15 +1,47 @@
+export type BookingTimelineEvent = {
+  id?: string
+  fromStatus?: string | null
+  toStatus: string
+  changedBy?: string
+  notes?: string
+  changedAt: string
+}
+
 export type Booking = {
   id: string
+  dbId?: string
+  customerId?: string
   customer: string
   phone: string
+  email?: string
+  vehicleId?: string
   vehicle: string
   plate: string
+  year?: number | string
+  make?: string
+  model?: string
+  serviceId?: string
   service: string
+  servicePrice?: number | string
+  serviceDescription?: string
   time: string
   date?: string
+  scheduledAt?: string
+  durationMinutes?: number
   technician: string
+  technicianId?: string
   status: string
   source: string
+  internalNotes?: string
+  customerComplaint?: string
+  createdAt?: string
+  updatedAt?: string
+  workOrderId?: string
+  workOrderReference?: string
+  invoiceReference?: string
+  invoiceAmount?: number | string
+  paymentStatus?: string
+  timeline?: BookingTimelineEvent[]
 }
 
 export type Job = {
