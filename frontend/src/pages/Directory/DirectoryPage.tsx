@@ -16,12 +16,14 @@ export function DirectoryPage({
   config,
   onAdd,
   notify,
+  renderAddModal,
 }: {
   name: string
   section: string
   config: typeof directories[string]
   onAdd: (r: Row) => void
   notify: (s: string) => void
+  renderAddModal?: (onClose: () => void, onSave: (r: Row) => void) => React.ReactNode
 }) {
   const [search, setSearch] = useState("")
   const [status, setStatus] = useState(
@@ -160,7 +162,15 @@ export function DirectoryPage({
         </div>
       </div>
 
-      {adding && (
+      {adding && renderAddModal ? (
+        renderAddModal(
+          () => setAdding(false),
+          (newRow) => {
+            onAdd(newRow)
+            setAdding(false)
+          }
+        )
+      ) : adding && (
         <Modal title={action} onClose={() => setAdding(false)}>
           <form
             className="form"
@@ -169,7 +179,17 @@ export function DirectoryPage({
               const fd = new FormData(e.currentTarget)
               const newRow: Row = {}
               columns.forEach((c) => {
-                newRow[c] = String(fd.get(c) || "")
+                const val = String(fd.get(c) || "")
+                if (
+                  /(amount|price|cost|total|balance)/i.test(c) &&
+                  !val.startsWith("PKR") &&
+                  !isNaN(Number(val)) &&
+                  val !== ""
+                ) {
+                  newRow[c] = `PKR ${Number(val).toLocaleString("en-PK")}`
+                } else {
+                  newRow[c] = val
+                }
               })
               onAdd(newRow)
               setAdding(false)
@@ -179,12 +199,120 @@ export function DirectoryPage({
               Add a record to this illustrative workspace session.
             </p>
             <div className="form-grid">
-              {columns.map((c) => (
-                <label key={c}>
-                  {c}
-                  <input name={c} required placeholder={`Enter ${c}`} />
-                </label>
-              ))}
+              {columns.map((c) => {
+                const isAmountOrNum = /(amount|price|cost|total|balance|quantity|visits|vehicles|mileage|year)/i.test(c)
+                const isDate = /(date|issued|due|arrival|ends)/i.test(c)
+                const isPhone = /phone/i.test(c)
+                const isStatus = /status/i.test(c)
+                const isWorkshop = /workshop/i.test(c)
+
+                if (isStatus) {
+                  return (
+                    <label key={c}>
+                      {c}
+                      <select name={c} defaultValue="Recorded">
+                        <option value="Recorded">Recorded</option>
+                        <option value="Approved">Approved</option>
+                        <option value="Pending">Pending</option>
+                        <option value="Unpaid">Unpaid</option>
+                        <option value="Paid">Paid</option>
+                        <option value="Draft">Draft</option>
+                        <option value="Active">Active</option>
+                      </select>
+                    </label>
+                  )
+                }
+
+                if (isDate) {
+                  return (
+                    <label key={c}>
+                      {c} (Calendar Date)
+                      <input
+                        type="date"
+                        name={c}
+                        required
+                        defaultValue={new Date().toISOString().split("T")[0]}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Tab") {
+                            e.preventDefault()
+                          }
+                        }}
+                        onClick={(e) => {
+                          try {
+                            ;(e.currentTarget as any).showPicker?.()
+                          } catch {}
+                        }}
+                        style={{ cursor: "pointer" }}
+                      />
+                    </label>
+                  )
+                }
+
+                if (isPhone) {
+                  return (
+                    <label key={c}>
+                      {c}
+                      <input
+                        type="tel"
+                        name={c}
+                        required
+                        placeholder="e.g. 0300 1234567"
+                        onKeyDown={(e) => {
+                          if (
+                            !/[0-9+\s()-]/.test(e.key) &&
+                            !["Backspace", "Delete", "ArrowLeft", "ArrowRight", "Tab", "Enter"].includes(e.key)
+                          ) {
+                            e.preventDefault()
+                          }
+                        }}
+                        onInput={(e) => {
+                          e.currentTarget.value = e.currentTarget.value.replace(/[^0-9+\s()-]/g, "")
+                        }}
+                      />
+                    </label>
+                  )
+                }
+
+                if (isAmountOrNum) {
+                  const isInteger = /(quantity|visits|vehicles|year)/i.test(c)
+                  return (
+                    <label key={c}>
+                      {c} {isInteger ? "" : "(PKR)"}
+                      <input
+                        type="number"
+                        step={isInteger ? "1" : "0.01"}
+                        min="0"
+                        name={c}
+                        required
+                        placeholder={isInteger ? "1" : "0.00"}
+                        defaultValue={isInteger ? "1" : ""}
+                        onKeyDown={(e) => {
+                          if (["e", "E", "+", "-"].includes(e.key)) {
+                            e.preventDefault()
+                          }
+                        }}
+                        onInput={(e) => {
+                          if (e.currentTarget.value && Number(e.currentTarget.value) < 0) {
+                            e.currentTarget.value = "0"
+                          }
+                        }}
+                      />
+                    </label>
+                  )
+                }
+
+                return (
+                  <label key={c}>
+                    {c}
+                    <input
+                      name={c}
+                      required
+                      placeholder={`Enter ${c}`}
+                      defaultValue={isWorkshop ? "AutoCare Workshop" : ""}
+                    />
+                  </label>
+                )
+              })}
             </div>
             <div className="form-actions">
               <Button type="button" onClick={() => setAdding(false)}>

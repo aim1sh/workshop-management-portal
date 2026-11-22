@@ -23,10 +23,13 @@ router.get('/', requirePermission('invoices', 'view'), async (req, res, next) =>
         i.issued_at as issue_date,
         i.due_at as due_date,
         c.full_name as customer_name,
+        c.phone as customer_phone,
+        w.name as workshop_name,
         CONCAT(v.year, ' ', v.make, ' ', v.model) as vehicle_name,
         v.registration as plate
        FROM invoices i
-       JOIN customers c ON c.id = i.customer_id
+       LEFT JOIN customers c ON c.id = i.customer_id
+       LEFT JOIN workshops w ON w.id = i.workshop_id
        LEFT JOIN work_orders wo ON wo.id = i.work_order_id
        LEFT JOIN vehicles v ON v.id = wo.vehicle_id
        WHERE i.workshop_id = $1
@@ -44,18 +47,94 @@ router.get('/', requirePermission('invoices', 'view'), async (req, res, next) =>
       return {
         id: r.reference,
         dbId: r.id,
-        customer: r.customer_name,
+        customer: r.customer_name || 'Counter Customer',
+        customerPhone: r.customer_phone || '—',
+        workshopName: r.workshop_name || 'AutoCare Workshop',
         vehicle: r.plate ? `${r.vehicle_name} (${r.plate})` : '—',
-        amount: Number(r.total),
+        quantity: 1,
+        amount: Number(r.subtotal || r.total),
+        total: Number(r.total),
         paid: Number(r.amount_paid),
         balance: Number(r.balance_due),
         status: displayStatus,
         date: r.issue_date ? new Date(r.issue_date).toISOString().split('T')[0] : '2024-10-24',
-        dueDate: r.due_date ? new Date(r.due_date).toISOString().split('T')[0] : '2024-10-24',
+        dueDate: r.due_date ? new Date(r.due_date).toISOString().split('T')[0] : '2024-10-31',
       };
     });
 
     res.json({ total: items.length, items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/invoices
+router.post('/', requirePermission('invoices', 'create'), async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const actorId = req.user?.id || DEFAULT_USER_ID;
+    const {
+      customerName,
+      customerPhone,
+      workshopName,
+      workOrderNumber,
+      quantity = 1,
+      amount = 0,
+      total,
+      issuedAt,
+      dueAt,
+      status = 'unpaid',
+      notes,
+    } = req.body;
+
+    let customerId = null;
+    if (customerName) {
+      const { rows: custRows } = await query(
+        `SELECT id FROM customers WHERE workshop_id = $1 AND (full_name ILIKE $2 OR phone = $3) LIMIT 1`,
+        [workshopId, customerName, customerPhone || '']
+      );
+      if (custRows.length > 0) {
+        customerId = custRows[0].id;
+      } else {
+        const { rows: newCust } = await query(
+          `INSERT INTO customers (workshop_id, full_name, phone) VALUES ($1, $2, $3) RETURNING id`,
+          [workshopId, customerName, customerPhone || '0300 0000000']
+        );
+        customerId = newCust[0].id;
+      }
+    }
+
+    const ref = `INV-${Math.floor(1000 + Math.random() * 9000)}`;
+    const parsedAmount = parseFloat(amount) || 0;
+    const parsedTotal = total !== undefined ? parseFloat(total) : parsedAmount * (parseFloat(quantity) || 1);
+
+    const { rows: invRows } = await query(
+      `INSERT INTO invoices (
+        workshop_id, customer_id, reference, status, subtotal, total, amount_paid, issued_at, due_at, notes, created_by
+      ) VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, $10)
+      RETURNING id, reference, total`,
+      [
+        workshopId,
+        customerId,
+        ref,
+        status.toLowerCase() === 'paid' ? 'issued' : status.toLowerCase(),
+        parsedAmount,
+        parsedTotal,
+        issuedAt ? new Date(issuedAt) : new Date(),
+        dueAt ? new Date(dueAt) : new Date(Date.now() + 7 * 86400000),
+        notes || (customerPhone ? `Phone: ${customerPhone}` : null),
+        actorId,
+      ]
+    );
+
+    res.status(201).json({
+      id: invRows[0].reference,
+      dbId: invRows[0].id,
+      customer: customerName,
+      customerPhone,
+      total: parsedTotal,
+      reference: invRows[0].reference,
+    });
   } catch (err) {
     next(err);
   }

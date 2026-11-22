@@ -91,6 +91,13 @@ async function seed() {
     `, [IDS.workshop,'AutoCare Workshop','24 Main Boulevard, Gulberg III','Lahore',
         '042 35761234','hello@autocare.example','Asia/Karachi','PKR','09:00 - 18:00 (Mon - Sat)']);
 
+    // Link inventory_locations to default workshop if unlinked
+    await client.query(`
+      UPDATE inventory_locations
+      SET workshop_id = $1
+      WHERE workshop_id IS NULL AND dealership_id = '00000000-0000-0000-0000-000000000001';
+    `, [IDS.workshop]);
+
     // 2. Users
     const users = [
       [IDS.owner,   'hassan@autocare.example', 'Hassan Ahmed'],

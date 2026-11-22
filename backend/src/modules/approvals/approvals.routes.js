@@ -126,14 +126,15 @@ router.post('/:id/decide', requirePermission('approvals', 'approve'), async (req
     const userId = req.user?.id;
     const userRole = req.membership?.role;
 
-    // Check approval privileges: must be director, owner, manager, or role with can_approve
+    // Check approval privileges: must be director, owner, manager, service advisor, or role with can_approve
     const isSuper = ['owner', 'director'].includes(userRole);
     const isManager = ['sales_manager', 'service_manager', 'parts_manager', 'accounts_manager', 'general_manager'].includes(userRole);
+    const isAdvisor = ['service_advisor', 'service_manager'].includes(userRole);
     const hasApproveAction = req.membership?.actions?.invoices?.approve || 
                              req.membership?.actions?.work_orders?.approve || 
                              req.membership?.actions?.parts?.approve;
 
-    if (!isSuper && !isManager && !hasApproveAction) {
+    if (!isSuper && !isManager && !isAdvisor && !hasApproveAction) {
       return res.status(403).json({
         error: 'Forbidden: You do not possess approval authorization for operational requests.',
       });
@@ -146,6 +147,60 @@ router.post('/:id/decide', requirePermission('approvals', 'approve'), async (req
       reason,
       dealershipId,
     });
+
+    // Operational integration: apply approved work order edit
+    if (updated.approval_category === 'work_order_edit' && (decision || '').toLowerCase() === 'approved') {
+      try {
+        const details = typeof updated.details_json === 'string' ? JSON.parse(updated.details_json) : (updated.details_json || {});
+        const targetId = updated.reference_id || details?.workOrderId;
+        const changes = details?.changes || {};
+
+        if (targetId && changes) {
+          if (changes.status) {
+            const dbStatus = changes.status.toLowerCase().replace(/[\s-]/g, '_');
+            await query(`UPDATE work_orders SET status = $1, updated_at = NOW() WHERE id = $2`, [dbStatus, targetId]);
+            await query(
+              `INSERT INTO work_order_status_history (work_order_id, to_status, changed_by, notes)
+               VALUES ($1, $2, $3, $4)`,
+              [targetId, dbStatus, userId, `Status updated via approved edit request by ${req.user?.fullName || 'Service Advisor'}`]
+            );
+          }
+          if (changes.priority) {
+            await query(`UPDATE work_orders SET priority = $1, updated_at = NOW() WHERE id = $2`, [changes.priority.toLowerCase(), targetId]);
+          }
+          if (changes.notes) {
+            await query(`UPDATE work_orders SET internal_notes = $1, updated_at = NOW() WHERE id = $2`, [changes.notes, targetId]);
+          }
+          if (changes.service) {
+            await query(`UPDATE work_orders SET service_summary = $1, updated_at = NOW() WHERE id = $2`, [changes.service, targetId]);
+          }
+          if (changes.technician) {
+            const { rows: tRows } = await query(`SELECT id FROM users WHERE full_name ILIKE $1 LIMIT 1`, [changes.technician]);
+            if (tRows.length > 0) {
+              await query(`UPDATE work_orders SET technician_id = $1, updated_at = NOW() WHERE id = $2`, [tRows[0].id, targetId]);
+            }
+          }
+        }
+      } catch (applyWoErr) {
+        console.error('[Approvals] Error applying approved work order edit:', applyWoErr);
+      }
+    }
+
+    // Operational integration: apply approved stock adjustment to physical inventory
+    if (updated.approval_category === 'stock_adjustment' && updated.reference_id) {
+      try {
+        const { applyStockAdjustment } = await import('../inventory/inventoryService.js');
+        await applyStockAdjustment({
+          adjustmentId: updated.reference_id,
+          decision,
+          reason,
+          decidedBy: userId,
+          dealershipId,
+        });
+      } catch (applyErr) {
+        console.error('[Approvals] Error applying stock adjustment:', applyErr);
+      }
+    }
 
     res.json(updated);
   } catch (err) {
