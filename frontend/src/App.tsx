@@ -39,7 +39,6 @@ import {
   Truck,
   Users,
   Wallet,
-  CreditCard,
   Wrench,
   X,
   type LucideIcon,
@@ -83,6 +82,7 @@ import { EmployeesAdminPage } from "./pages/Settings/EmployeesAdminPage"
 import { AuditExplorerPage } from "./pages/Activity/AuditExplorerPage"
 import { ApprovalsPage } from "./pages/Approvals/ApprovalsPage"
 import CashierPage from "./pages/Cashier/CashierPage"
+import { getCashierNavigation } from "./pages/Cashier/navigation"
 import { PlatformAdminPage } from "./pages/Platform/PlatformAdminPage"
 import { AccessDenied } from "./components/auth/AccessDenied"
 import { hasPermission, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
@@ -94,7 +94,7 @@ interface NavGroup {
 }
 
 const navGroups: NavGroup[] = [
-  { label: "", items: [["Overview", "/", LayoutDashboard, "overview", "view"], ["Cashier workspace", "/cashier", CreditCard, "cashier", "view"]] },
+  { label: "", items: [["Overview", "/", LayoutDashboard, "overview", "view"]] },
   {
     label: "OPERATIONS",
     items: [
@@ -211,14 +211,19 @@ function AppContent() {
 
   const cashierRole = ["cashier", "pos_cashier"].includes(currentUser?.role.toLowerCase() || "")
 
+  const cashierLinks = currentUser ? getCashierNavigation(currentUser) : []
+  const cashierView = location.pathname.startsWith("/cashier/") ? location.pathname.split("/")[2]
+    : location.pathname === "/cashier" ? "" : null
+  const activeCashierLink = cashierLinks.find(({ view, aliases }) => view === cashierView || (cashierView !== null && aliases?.includes(cashierView)))
+    ?? (cashierView === "" ? cashierLinks.find(({ view }) => view === "invoices") : undefined)
+
   // Dynamic role-filtered navigation groups
   const filteredNavGroups = navGroups
     .map((group) => ({
       ...group,
       items: group.items.filter(([_, __, ___, resource, action]) => {
         if (!currentUser) return true
-        if (cashierRole && resource !== "cashier") return false
-        if (currentUser.isPlatformAdmin && resource === "cashier") return false
+        if (cashierRole) return false
         if (resource === "overview") {
           return (
             hasPermission(currentUser, "invoices", "view") ||
@@ -738,7 +743,20 @@ function AppContent() {
           </span>
           <ChevronDown size={14} />
         </button>
-        <nav>
+        <nav aria-label="Sidebar">
+          {cashierLinks.length > 0 && (
+            <div className="nav-group" role="group" aria-label="Cashier workspace">
+              {cashierLinks.map(({ label, path, icon: Icon }) => (
+                <Link key={path} to={path} title={label} aria-label={label}
+                  aria-current={activeCashierLink?.path === path ? "page" : undefined}
+                  className={`nav-link${activeCashierLink?.path === path ? " active" : ""}`}
+                  onClick={() => setMobile(false)}>
+                  <Icon size={18} />
+                  <span>{label}</span>
+                </Link>
+              ))}
+            </div>
+          )}
           {filteredNavGroups.map((group, gi) => {
             const isClosed = closedGroups.includes(group.label)
             return (

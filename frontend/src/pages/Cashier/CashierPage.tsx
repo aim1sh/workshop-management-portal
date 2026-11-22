@@ -1,7 +1,8 @@
 import { useState } from "react"
-import { BookOpen, CalendarClock, CircleUserRound, Clock, LogOut, ReceiptText, RefreshCw, ShoppingBag, Wallet, ArrowUpDown, CreditCard, Store, Vault } from "lucide-react"
-import { Link, NavLink, useNavigate, useParams } from "react-router-dom"
+import { CircleUserRound, LogOut, RefreshCw, Store, Vault } from "lucide-react"
+import { Link, useNavigate, useParams } from "react-router-dom"
 import type { AuthUser } from "../../components/auth/AuthGuard"
+import { getCashierNavigation } from "./navigation"
 import { hasPermission } from "../../hooks/usePermissions"
 import { DirectPos, InvoiceCheckout } from "./CheckoutPanel"
 import { ClosingPanel, SessionPanel } from "./SessionPanel"
@@ -40,18 +41,7 @@ export default function CashierPage({ user, workshopId, logout }: { user: AuthUs
   const records = { code, timezone, revision, refresh, canReview }
   const sessionProps = workspace && { workspace, revision, refresh, canOpen, canClose, canReview, canDecide }
   const checkoutProps = { session, code, revision, refresh, canCollect, canCorrect, actions: checkout }
-  const tabs = [
-    { path: "", label: "New Sale", icon: ShoppingBag, show: canPos, aliases: ["pos"] },
-    { path: "invoices", label: "Pay Existing Invoice", icon: CreditCard, show: canInvoice, aliases: ["invoice"] },
-    { path: "pending", label: "Pending payments", icon: Clock, show: canCollect || canReview },
-    { path: "receipts", label: "Receipts", icon: ReceiptText, show: canReceipt, aliases: ["receipt"] },
-    { path: "session", label: "My Shift", icon: Wallet, show: true },
-    { path: "requests", label: "Refunds and reversals", icon: ArrowUpDown, show: canCorrect || canMove || canReview },
-    { path: "closing", label: "Daily closing", icon: CalendarClock, show: true },
-    { path: "journal", label: "Finance journal", icon: BookOpen, show: canReview },
-    { path: "account", label: "My account", icon: CircleUserRound, show: true },
-  ].filter((tab) => tab.show)
-  const active = tabs.find((tab) => tab.path === view || tab.aliases?.includes(view))
+  const active = getCashierNavigation(user).some((item) => item.view === view || item.aliases?.includes(view))
 
   return <div className="cash-workspace">
     <header className="cash-hero cash-no-print">
@@ -74,10 +64,6 @@ export default function CashierPage({ user, workshopId, logout }: { user: AuthUs
       <Vault size={18} /><span>Open a cash session to start collecting payments.</span>
       <Link className="cash-secondary" to="/cashier/session">Open cash session</Link>
     </div>}
-    <nav className="cash-tabs cash-no-print" aria-label="Cashier workspace">
-      {tabs.map(({ path, label, icon: Icon }) => <NavLink key={path} to={path ? `/cashier/${path}` : "/cashier"}
-        end={!path} className={active?.path === path ? "current" : ""}><Icon size={17} />{label}</NavLink>)}
-    </nav>
     {data.loading && !workspace && <Loading />}
     <ErrorNote error={data.error} retry={refresh} />
     {checkout.attempt && !checkout.busy && <div className="cash-note cash-no-print" role="status">
