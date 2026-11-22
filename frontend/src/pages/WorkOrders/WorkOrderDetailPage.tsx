@@ -191,7 +191,7 @@ export function WorkOrderDetailPage({
       </div>
       <PageHeading
         title={job.id}
-        description={`${job.vehicle} · ${job.plate} · ${job.customer}`}
+        description={`${job.vehicle} · ${job.plate} · ${job.customer}${job.jobReference ? ` · Job reference ${job.jobReference}` : ""}`}
       >
         <Badge>{job.status}</Badge>
 

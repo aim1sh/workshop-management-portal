@@ -255,6 +255,8 @@ router.post('/tenants', async (req, res, next) => {
         }
       }
 
+      await client.query('SELECT provision_cashier_workshop($1)', [workshop.id]);
+
       // 5. Seed Document Sequences for current fiscal year
       const seqTypes = ['job_card', 'sales_booking', 'money_receipt', 'sales_invoice', 'purchase_order', 'gate_pass'];
       for (const st of seqTypes) {

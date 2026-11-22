@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../../shared/db.js';
-import { BusinessRuleError, NotFoundError, ValidationError } from '../../shared/errors.js';
+import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from '../../shared/errors.js';
+import { cashierContext, once } from '../cashier/cashierData.js';
 import { logAudit } from '../../middleware/audit.js';
 import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
 import {
@@ -134,10 +135,13 @@ router.post('/issue-to-job', requirePermission('inventory', 'edit'), async (req,
 // ==========================================
 // 6. Counter Sales
 // ==========================================
-router.post('/counter-sales', requirePermission('inventory', 'create'), async (req, res, next) => {
+router.post('/counter-sales', requirePermission('inventory', 'create'), requirePermission('counter_sales', 'create'), async (req, res, next) => {
   try {
     const { dealershipId, workshopId, userId } = getTenantContext(req);
-    const result = await createCounterSale({
+    if (req.membership.isPlatformAdmin) throw new ForbiddenError('An active business membership is required.');
+    const create = (transaction) => createCounterSale({
+      transaction,
+      allowPriceOverride: Boolean(req.membership.isSuper || req.membership.actions?.counter_sale_prices?.create),
       dealershipId,
       workshopId,
       customerName: req.body.customerName,
@@ -147,6 +151,10 @@ router.post('/counter-sales', requirePermission('inventory', 'create'), async (r
       soldBy: userId,
       notes: req.body.notes,
     });
+    const result = req.body.key
+      ? await withTransaction((client) => once(client, cashierContext(req), req.body.key,
+        { ...req.body, action: 'storekeeper_counter_sale' }, () => create(client)))
+      : await create();
     res.status(201).json(result);
   } catch (err) {
     next(err);

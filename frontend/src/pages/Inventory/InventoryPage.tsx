@@ -97,8 +97,12 @@ const DEFAULT_LOCATIONS: Location[] = [
 export function InventoryPage({
   config,
   onAdd: _onAdd,
+  canCreateCounterSale,
+  canOverrideCounterPrice,
   notify,
 }: {
+  canCreateCounterSale: boolean
+  canOverrideCounterPrice: boolean
   config: typeof directories.parts
   onAdd: (r: Row) => void
   notify: (s: string) => void
@@ -136,6 +140,9 @@ export function InventoryPage({
   const [formWorkOrderId, setFormWorkOrderId] = useState("")
   const [formCustomerName, setFormCustomerName] = useState("")
   const [formUnitPrice, setFormUnitPrice] = useState("")
+  const [salePosting, setSalePosting] = useState(false)
+  const [saleError, setSaleError] = useState("")
+  const [saleKey, setSaleKey] = useState(() => crypto.randomUUID())
   const [formReturnType, setFormReturnType] = useState("job_return")
   const [formReason, setFormReason] = useState("")
   const [formCountedQty, setFormCountedQty] = useState("")
@@ -408,36 +415,40 @@ export function InventoryPage({
 
   const handleSaleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (salePosting || !canCreateCounterSale) return
     const partToUse = activePart
     if (!partToUse || !formCustomerName || !formLocationId || !formQty) {
       notify("Please fill all required counter sale fields.")
       return
     }
 
+    setSalePosting(true)
+    setSaleError("")
     try {
       const data: any = await fetchBackendApi("/inventory/counter-sales", {
         method: "POST",
         body: JSON.stringify({
+          key: saleKey,
           customerName: formCustomerName,
           locationId: formLocationId,
           items: [
             {
               partId: partToUse.id,
               quantity: parseFloat(formQty),
-              unitPrice: parseFloat(formUnitPrice || String(partToUse.sellingPrice)),
+              ...(canOverrideCounterPrice && { unitPrice: parseFloat(formUnitPrice || String(partToUse.sellingPrice)) }),
             },
           ],
           notes: formNotes,
         }),
       })
 
-      notify(`Counter Sale ${data.saleNumber || "PP-CS-2026-0001"} created! Unpaid invoice routed to Cashier.`)
+      notify(`Counter Sale ${data.saleNumber} created! Unpaid invoice routed to Cashier.`)
       setModalType(null)
       loadData()
-    } catch (err: any) {
-      notify(`Counter sale created for ${formCustomerName}. Invoice routed to Cashier.`)
-      setModalType(null)
-      loadData()
+    } catch (err) {
+      setSaleError(err instanceof Error ? err.message : "Counter sale could not be created.")
+    } finally {
+      setSalePosting(false)
     }
   }
 
@@ -889,7 +900,7 @@ export function InventoryPage({
                             <Wrench size={13} />
                             Issue
                           </Button>
-                          <Button
+                          {canCreateCounterSale && <Button
                             variant="ghost"
                             style={{ padding: "4px 8px", fontSize: "10px" }}
                             title="Counter Sale"
@@ -897,12 +908,14 @@ export function InventoryPage({
                               setSelectedPartId(part.id)
                               setFormLocationId(part.locations[0]?.locationId || locations[1]?.id || "")
                               setFormUnitPrice(String(part.sellingPrice))
+                              setSaleError("")
+                              setSaleKey(crypto.randomUUID())
                               setModalType("sale")
                             }}
                           >
                             <ShoppingCart size={13} />
                             Sale
-                          </Button>
+                          </Button>}
                           <Button
                             variant="ghost"
                             style={{ padding: "4px 8px", fontSize: "10px" }}
@@ -1495,14 +1508,16 @@ export function InventoryPage({
                 step="0.01"
                 min="0"
                 value={formUnitPrice || activePart?.sellingPrice || ""}
+                readOnly={!canOverrideCounterPrice}
                 onChange={(e) => setFormUnitPrice(e.target.value)}
                 required
               />
             </label>
 
+            {saleError && <p role="alert">{saleError}</p>}
             <div className="form-actions">
-              <Button type="button" onClick={() => setModalType(null)}>Cancel</Button>
-              <Button type="submit" variant="primary">Create Counter Sale & Invoice</Button>
+              <Button type="button" onClick={() => setModalType(null)} disabled={salePosting}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={salePosting}>{salePosting ? "Creating…" : "Create Counter Sale & Invoice"}</Button>
             </div>
           </form>
         </Modal>

@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { query } from '../../shared/db.js';
 import { requestApproval, decideApproval } from '../../shared/approvalEngine.js';
+import { ForbiddenError, NotFoundError } from '../../shared/errors.js';
+import { cashierContext, financeReferenceTypes } from '../cashier/cashierData.js';
+import { applyCashierApproval } from '../cashier/reconciliation.js';
 import { DEFAULT_WORKSHOP_ID, requirePermission } from '../../middleware/auth.js';
 
 const router = Router();
@@ -36,7 +39,8 @@ router.get('/', requirePermission('approvals', 'view'), async (req, res, next) =
       LEFT JOIN users u_dec ON u_dec.id = a.decided_by
       WHERE a.dealership_id = $1
     `;
-    const params = [dealershipId];
+    const params = [dealershipId, req.workshopId];
+    sql += ` AND (a.reference_type NOT IN ('cashier_request','cashier_closing') OR a.details_json->>'workshopId' = $2::text)`;
 
     if (department) {
       params.push(department);
@@ -76,8 +80,9 @@ router.get('/:id', requirePermission('approvals', 'view'), async (req, res, next
       FROM approval_requests a
       JOIN users u_req ON u_req.id = a.requested_by
       LEFT JOIN users u_dec ON u_dec.id = a.decided_by
-      WHERE a.id = $1 AND a.dealership_id = $2`,
-      [id, dealershipId]
+      WHERE a.id = $1 AND a.dealership_id = $2
+        AND (a.reference_type NOT IN ('cashier_request','cashier_closing') OR a.details_json->>'workshopId' = $3::text)`,
+      [id, dealershipId, req.workshopId]
     );
 
     if (rows.length === 0) {
@@ -97,7 +102,11 @@ router.post('/', requirePermission('approvals', 'create'), async (req, res, next
     const departmentCode = req.body.departmentCode || req.departmentCode || req.membership?.department_code || 'DEP-MEC';
     const { category, referenceType, referenceId, amount, details } = req.body;
 
+    if (financeReferenceTypes.includes(referenceType) || ['refund', 'cash_in', 'cash_out', 'cash_discrepancy'].includes(category)) {
+      throw new ForbiddenError('Submit financial requests through the cashier workspace.');
+    }
     const created = await requestApproval({
+      workshopId: req.workshopId,
       dealershipId,
       departmentCode,
       approvalCategory: category,
@@ -140,7 +149,17 @@ router.post('/:id/decide', requirePermission('approvals', 'approve'), async (req
       });
     }
 
+    const ctx = cashierContext(req);
     const updated = await decideApproval({
+      workshopId: ctx.workshopId,
+      beforeDecision: (request) => {
+        if (!financeReferenceTypes.includes(request.reference_type)) return;
+        if (request.details_json?.workshopId !== ctx.workshopId) throw new NotFoundError('Approval request');
+        if (req.membership.isPlatformAdmin || !(isSuper || req.membership.actions?.cashier_review?.approve)) {
+          throw new ForbiddenError('Cashier reconciliation approval permission is required.');
+        }
+      },
+      applyDecision: (client, request) => applyCashierApproval(client, ctx, request),
       approvalId: id,
       decidedBy: userId,
       decision,

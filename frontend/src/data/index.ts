@@ -14,6 +14,7 @@ export type Booking = {
 
 export type Job = {
   id: string
+  jobReference?: string
   customer: string
   vehicle: string
   plate: string

@@ -35,6 +35,7 @@ function formatWorkOrder(row, index = 0) {
   return {
     id: `WO-${2038 + index}`,
     dbId: row.id,
+    jobReference: row.job_reference || `WO-${row.id.replaceAll('-', '').slice(-16).toUpperCase()}`,
     customer: row.customer_name,
     vehicle: row.vehicle_name,
     plate: row.registration,
@@ -61,6 +62,7 @@ router.get('/', requirePermission('work_orders', 'view'), async (req, res, next)
     let sql = `
       SELECT 
         wo.id,
+        wo.job_reference,
         wo.status,
         wo.priority,
         wo.service_summary,
@@ -170,6 +172,7 @@ router.get('/:id', requirePermission('work_orders', 'view'), async (req, res, ne
     const { rows: all } = await query(
       `SELECT 
         wo.id,
+        wo.job_reference,
         wo.status,
         wo.priority,
         wo.service_summary,
@@ -282,14 +285,21 @@ router.post('/', requirePermission('work_orders', 'create'), async (req, res, ne
       }
 
       // 4. Create Work Order
+      const sequenceRef = await getNextSequence({
+        dealershipId: req.dealershipId || workshopId,
+        departmentCode: req.departmentCode || 'DEP-MEC',
+        documentType: 'job_card',
+        client,
+      });
+
       const dueTimestamp = due ? '2024-10-24T17:00:00+05:00' : null;
       const { rows: woRows } = await client.query(
         `INSERT INTO work_orders (
            workshop_id, customer_id, vehicle_id, technician_id,
-           status, priority, service_summary, internal_notes, due_at, created_by
-         ) VALUES ($1, $2, $3, $4, 'checked_in', 'normal', $5, $6, $7, $8)
+           status, priority, service_summary, internal_notes, due_at, created_by, job_reference
+         ) VALUES ($1, $2, $3, $4, 'checked_in', 'normal', $5, $6, $7, $8, $9)
          RETURNING id`,
-        [workshopId, customerId, vehicleId, technicianId, service || 'General Diagnostics', notes || null, dueTimestamp, actorId]
+        [workshopId, customerId, vehicleId, technicianId, service || 'General Diagnostics', notes || null, dueTimestamp, actorId, sequenceRef]
       );
 
       const woId = woRows[0].id;
@@ -301,17 +311,10 @@ router.post('/', requirePermission('work_orders', 'create'), async (req, res, ne
         [woId, actorId]
       );
 
-      const sequenceRef = await getNextSequence({
-        dealershipId: req.dealershipId || workshopId,
-        departmentCode: req.departmentCode || 'DEP-MEC',
-        documentType: 'job_card',
-        fiscalYear: 2026,
-        client,
-      });
-
       return {
         id: sequenceRef,
         dbId: woId,
+        jobReference: sequenceRef,
         customer,
         vehicle: vehicle || 'Unknown Vehicle',
         plate: plate.toUpperCase(),

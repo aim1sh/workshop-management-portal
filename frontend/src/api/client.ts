@@ -169,7 +169,7 @@ export async function fetchBackendApi<T = unknown>(
     let errorDetail = res.statusText
     try {
       const errJson = await res.json()
-      if (errJson?.message) errorDetail = errJson.message
+      if (errJson?.message || errJson?.error) errorDetail = errJson.message || errJson.error
     } catch {
       // Use statusText
     }

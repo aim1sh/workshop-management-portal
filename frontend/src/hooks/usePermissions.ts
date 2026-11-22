@@ -156,7 +156,8 @@ export function getAuthorizedLandingPage(user: AuthUser | null | undefined): str
     case "storekeeper":
       return "/parts"
     case "cashier":
-      return "/invoices"
+    case "pos_cashier":
+      return "/cashier"
     case "salesperson":
       return "/customers"
     default:
