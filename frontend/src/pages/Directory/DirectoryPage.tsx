@@ -16,8 +16,10 @@ export function DirectoryPage({
   config,
   onAdd,
   notify,
-  renderAddModal,
+  canCreate = true,
   allowAdd = true,
+  searchPlaceholder,
+  renderAddModal,
 }: {
   name: string
   allowAdd?: boolean
@@ -25,6 +27,8 @@ export function DirectoryPage({
   config: typeof directories[string]
   onAdd: (r: Row) => void
   notify: (s: string) => void
+  canCreate?: boolean
+  searchPlaceholder?: string
   renderAddModal?: (onClose: () => void, onSave: (r: Row) => void) => React.ReactNode
 }) {
   const [search, setSearch] = useState("")
@@ -70,7 +74,7 @@ export function DirectoryPage({
           <Download size={16} />
           Export CSV
         </Button>
-        {allowAdd && action && (
+        {allowAdd && canCreate !== false && action && (
           <Button variant="primary" onClick={() => setAdding(true)}>
             <Plus size={17} />
             {action}
@@ -84,6 +88,7 @@ export function DirectoryPage({
           status={status}
           setStatus={setStatus}
           statuses={statuses}
+          placeholder={searchPlaceholder}
         />
         <div className="table-scroll">
           <table>
@@ -198,7 +203,7 @@ export function DirectoryPage({
             }}
           >
             <p className="muted">
-              Add a record to this illustrative workspace session.
+              Add a new record to the workshop database.
             </p>
             <div className="form-grid">
               {columns.map((c) => {

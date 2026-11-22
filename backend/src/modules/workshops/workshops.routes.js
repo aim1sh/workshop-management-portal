@@ -64,23 +64,25 @@ router.get('/overview', async (req, res, next) => {
       [workshopId]
     );
 
-    // 3. Financial receivables
+    // 3. Financial receivables (Formula: sum of issued invoice totals excluding Draft and Void minus sum of recorded payments)
     const canViewFinancials = req.membership?.isSuper || 
                               req.membership?.isPlatformAdmin ||
+                              req.membership?.roleCode === 'accounts_manager' ||
+                              req.membership?.role === 'accounts_manager' ||
                               req.membership?.actions?.invoices?.view === true || 
                               req.membership?.actions?.reports?.view === true;
     let outstandingBalance = 0;
     if (canViewFinancials) {
       const { rows: finRows } = await query(
         `SELECT 
-           COALESCE(SUM(total), 0) as total_invoiced,
+           COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'voided') THEN total ELSE 0 END), 0) as total_invoiced,
            COALESCE(SUM(amount_paid), 0) as total_collected,
-           COALESCE(SUM(total - amount_paid), 0) as balance_due
+           COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'voided') THEN total - amount_paid ELSE 0 END), 0) as balance_due
          FROM invoices 
-         WHERE workshop_id = $1 AND status != 'voided'`,
+         WHERE workshop_id = $1`,
         [workshopId]
       );
-      outstandingBalance = Number(finRows[0]?.balance_due || 0);
+      outstandingBalance = Math.max(0, Number(finRows[0]?.balance_due || 0));
     }
 
     // 4. Technicians and active job counts

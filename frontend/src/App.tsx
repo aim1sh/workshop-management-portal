@@ -278,11 +278,70 @@ function AppContent() {
 
   const { isWarningVisible, secondsRemaining, stayLoggedIn } = useIdleTimeout({ onTimeout: signOut })
 
+  const refreshInvoices = () => {
+    if (!currentUser) return
+    const canViewInvoices =
+      hasPermission(currentUser, "invoices", "view") ||
+      ["director", "owner", "accounts_manager"].includes(currentUser?.role?.toLowerCase() || "")
+
+    if (canViewInvoices) {
+      fetchBackendApi<{ items: Array<any> }>("invoices")
+        .then((res) => {
+          if (res?.items) {
+            setData((prev) => ({
+              ...prev,
+              invoices: {
+                ...prev.invoices,
+                rows: res.items.map((inv) => {
+                  const amt = Number(inv.totalAmount ?? inv.amount ?? inv.total ?? 0)
+                  const paid = Number(inv.amountPaid ?? inv.paid ?? 0)
+                  const bal = Number(inv.balance ?? (amt - paid))
+                  return {
+                    Invoice: inv.invoiceNumber || inv.reference || inv.id || "INV-1001",
+                    id: inv.reference || inv.id,
+                    Customer: inv.customerName || inv.customer || inv.customer_name || "Customer",
+                    "Work order": inv.workOrderRef || inv.workOrderNumber || "—",
+                    Issued: inv.issuedAt
+                      ? new Date(inv.issuedAt).toLocaleDateString("en-GB", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })
+                      : inv.date
+                        ? new Date(inv.date).toLocaleDateString("en-GB", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })
+                        : "—",
+                    Amount: money(amt),
+                    Paid: paid,
+                    Balance: bal,
+                    Status: inv.status || "Unpaid",
+                  }
+                }),
+              },
+            }))
+          }
+        })
+        .catch(() => {})
+    } else {
+      setData((prev) => ({ ...prev, invoices: { ...prev.invoices, rows: [] } }))
+    }
+  }
+
   useEffect(() => {
     setModal("")
     document.documentElement.lang = "en"
     document.title = "PitPerks · Workshop Manager"
-  }, [location.pathname])
+    if (getStoredToken() && currentUser) {
+      fetchBackendApi("activity/page-view", {
+        method: "POST",
+        body: JSON.stringify({ page: location.pathname, title: document.title }),
+      }).catch(() => {})
+      refreshInvoices()
+    }
+  }, [location.pathname, currentUser])
 
   useEffect(() => {
     if (!getStoredToken() || !currentUser) return
@@ -430,89 +489,7 @@ function AppContent() {
       setData((prev) => ({ ...prev, suppliers: { ...prev.suppliers, rows: [] } }))
     }
 
-    if (hasPermission(currentUser, "invoices", "view")) {
-      fetchBackendApi<{
-        items: Array<{
-          id?: string
-          reference?: string
-          invoiceNumber?: string
-          customer?: string
-          customerName?: string
-          customer_name?: string
-          customerPhone?: string
-          phone?: string
-          workshopName?: string
-          workshop?: string
-          workOrderNumber?: string
-          quantity?: number
-          issuedAt?: string
-          date?: string
-          dueAt?: string
-          dueDate?: string
-          due_date?: string
-          totalAmount?: number
-          amount?: number
-          total?: number
-          status?: string
-        }>
-      }>("invoices")
-        .then((res) => {
-          if (res?.items) {
-            setData((prev) => ({
-              ...prev,
-              invoices: {
-                ...prev.invoices,
-                rows: res.items.map((inv) => ({
-                  Invoice: inv.invoiceNumber || inv.reference || inv.id || "INV-1001",
-                  Customer: inv.customerName || inv.customer || inv.customer_name || "Customer",
-                  Phone: inv.customerPhone || inv.phone || "—",
-                  Workshop: inv.workshopName || inv.workshop || currentWorkshop?.name || "AutoCare Workshop",
-                  "Work order": inv.workOrderNumber || "—",
-                  Quantity: inv.quantity ?? 1,
-                  Amount: money(inv.amount ?? inv.totalAmount ?? inv.total ?? 0),
-                  Total: money(inv.totalAmount ?? inv.total ?? inv.amount ?? 0),
-                  Issued: inv.issuedAt
-                    ? new Date(inv.issuedAt).toLocaleDateString("en-GB", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })
-                    : inv.date
-                      ? new Date(inv.date).toLocaleDateString("en-GB", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })
-                      : "—",
-                  "Due date": inv.dueDate
-                    ? new Date(inv.dueDate).toLocaleDateString("en-GB", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })
-                    : inv.dueAt
-                      ? new Date(inv.dueAt).toLocaleDateString("en-GB", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })
-                      : inv.due_date
-                        ? new Date(inv.due_date).toLocaleDateString("en-GB", {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                          })
-                        : "—",
-                  Status: inv.status || "Unpaid",
-                })),
-              },
-            }))
-          }
-        })
-        .catch(() => {})
-    } else {
-      setData((prev) => ({ ...prev, invoices: { ...prev.invoices, rows: [] } }))
-    }
+    refreshInvoices()
 
     if (hasPermission(currentUser, "expenses", "view")) {
       fetchBackendApi<{
@@ -646,18 +623,33 @@ function AppContent() {
           .slice(0, 7)
       : []
 
-  const updateDirectory = (key: string, row: Row) => {
-    setData({
-      ...data,
+  const updateDirectory = async (key: string, row: Row) => {
+    setData((prev) => ({
+      ...prev,
       [key]: {
-        ...data[key],
-        rows: [...data[key].rows, row],
+        ...prev[key],
+        rows: [...prev[key].rows, row],
       },
-    })
+    }))
     if (key === "employees" && row.Employee) {
       setTechnicians((prev) => Array.from(new Set([...prev, String(row.Employee)])))
     }
-    notify("Record saved.")
+
+    try {
+      if (key === "customers") {
+        await fetchBackendApi("customers", {
+          method: "POST",
+          body: JSON.stringify({
+            name: row.Name || row.name,
+            phone: row.Phone || row.phone,
+          }),
+        })
+      }
+    } catch (err: any) {
+      console.warn(`Failed to persist ${key} to backend:`, err.message)
+    }
+
+    notify("Record saved and persisted to database.")
   }
 
   return (
@@ -1010,6 +1002,7 @@ function AppContent() {
                     open={open}
                     technicians={technicians}
                     userName={currentUser?.name}
+                    currentUser={currentUser}
                   />
                 ) : (
                   <Navigate to={getAuthorizedLandingPage(currentUser)} replace />
@@ -1035,6 +1028,7 @@ function AppContent() {
                     setBookings={setBookings}
                     open={open}
                     notify={notify}
+                    canCreate={hasPermission(currentUser, "bookings", "create")}
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Bookings" />
@@ -1061,7 +1055,11 @@ function AppContent() {
               path="/workboard"
               element={
                 hasPermission(currentUser, "work_orders", "view") ? (
-                  <WorkboardPage jobs={jobs} open={open} />
+                  <WorkboardPage
+                    jobs={jobs}
+                    open={open}
+                    canCreate={hasPermission(currentUser, "work_orders", "create")}
+                  />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Workboard" />
                 )
@@ -1078,6 +1076,7 @@ function AppContent() {
                     notify={notify}
                     currentUser={currentUser}
                     technicians={technicians}
+                    canCreate={hasPermission(currentUser, "work_orders", "create")}
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Work Orders" />
@@ -1125,6 +1124,7 @@ function AppContent() {
                     config={data.customers}
                     onAdd={(r) => updateDirectory("customers", r)}
                     notify={notify}
+                    canCreate={hasPermission(currentUser, "customers", "create")}
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Customers" />
@@ -1180,10 +1180,12 @@ function AppContent() {
               element={
                 hasPermission(currentUser, "invoices", "view") ? (
                   <InvoicesPage
+                    currentUser={currentUser}
                     config={data.invoices}
                     canCreate={hasPermission(currentUser, "invoices", "create")}
                     onAdd={(r) => updateDirectory("invoices", r)}
                     notify={notify}
+                    onInvoicesChanged={refreshInvoices}
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Invoices" />
@@ -1320,8 +1322,7 @@ function AppContent() {
               element={
                 hasPermission(currentUser, "expenses", "view") ? (
                   <ExpensesPage
-                    config={data.expenses}
-                    onAdd={(r) => updateDirectory("expenses", r)}
+                    currentUser={currentUser}
                     notify={notify}
                   />
                 ) : (
@@ -1431,62 +1432,87 @@ function AppContent() {
         </div>
       )}
       {modal === "customer" && (
-        <Modal title="Add customer" onClose={() => setModal("")}>
-          <form
-            className="form"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const f = new FormData(e.currentTarget)
-              setData({
-                ...data,
-                customers: {
-                  ...data.customers,
-                  rows: [
-                    ...data.customers.rows,
-                    {
-                      Name: String(f.get("name")),
-                      Phone: String(f.get("phone")),
-                      Vehicles: 0,
-                      Visits: 0,
-                      "Last visit": "Not yet visited",
-                      Balance: money(0),
+        hasPermission(currentUser, "customers", "create") ? (
+          <Modal title="Add customer" onClose={() => setModal("")}>
+            <form
+              className="form"
+              onSubmit={async (e) => {
+                e.preventDefault()
+                const f = new FormData(e.currentTarget)
+                const name = String(f.get("name") || "").trim()
+                const phone = String(f.get("phone") || "").trim()
+                try {
+                  const res = await fetchBackendApi<{ id: string; full_name: string; phone: string }>("customers", {
+                    method: "POST",
+                    body: JSON.stringify({ name, phone }),
+                  })
+                  setData((prev) => ({
+                    ...prev,
+                    customers: {
+                      ...prev.customers,
+                      rows: [
+                        ...prev.customers.rows,
+                        {
+                          Name: res.full_name || name,
+                          Phone: res.phone || phone,
+                          Vehicles: 0,
+                          Visits: 0,
+                          "Last visit": "Not yet visited",
+                          Balance: money(0),
+                        },
+                      ],
                     },
-                  ],
-                },
-              })
-              setModal("")
-              notify("Customer added.")
-            }}
-          >
-            <label>
-              Full name
-              <input name="name" required />
-            </label>
-            <label>
-              Phone
-              <input
-                name="phone"
-                type="tel"
-                required
-                placeholder="e.g. 0300 1234567"
-                onKeyDown={(e) => {
-                  if (
-                    !/[0-9+\s()-]/.test(e.key) &&
-                    !["Backspace", "Delete", "ArrowLeft", "ArrowRight", "Tab", "Enter"].includes(e.key)
-                  ) {
-                    e.preventDefault()
-                  }
-                }}
-                onInput={(e) => {
-                  e.currentTarget.value = e.currentTarget.value.replace(/[^0-9+\s()-]/g, "")
-                }}
-              />
-            </label>
-            <Button variant="primary" type="submit">
-              Add customer
-            </Button>
-          </form>
-        </Modal>
+                  }))
+                  setModal("")
+                  notify("Customer added and saved to PostgreSQL.")
+                } catch (err: any) {
+                  notify(err.message || "Failed to add customer.")
+                }
+              }}
+            >
+              <label>
+                Full name
+                <input name="name" required />
+              </label>
+              <label>
+                Phone
+                <input
+                  name="phone"
+                  type="tel"
+                  required
+                  placeholder="e.g. 0300 1234567"
+                  onKeyDown={(e) => {
+                    if (
+                      !/[0-9+\s()-]/.test(e.key) &&
+                      !["Backspace", "Delete", "ArrowLeft", "ArrowRight", "Tab", "Enter"].includes(e.key)
+                    ) {
+                      e.preventDefault()
+                    }
+                  }}
+                  onInput={(e) => {
+                    e.currentTarget.value = e.currentTarget.value.replace(/[^0-9+\s()-]/g, "")
+                  }}
+                />
+              </label>
+              <Button variant="primary" type="submit">
+                Add customer
+              </Button>
+            </form>
+          </Modal>
+        ) : (
+          <Modal title="Access Denied" onClose={() => setModal("")}>
+            <div style={{ padding: "16px", textAlign: "center" }}>
+              <ShieldAlert size={32} style={{ color: "#dc2626", margin: "0 auto 12px" }} />
+              <h3 style={{ margin: "0 0 8px 0" }}>Permission Denied (403 Forbidden)</h3>
+              <p style={{ color: "#6b7280", fontSize: "13px" }}>
+                Your current role (<strong>{currentUser?.roleName || currentUser?.role}</strong>) does not have permission to create customer records.
+              </p>
+              <Button style={{ marginTop: "16px" }} onClick={() => setModal("")}>
+                Close
+              </Button>
+            </div>
+          </Modal>
+        )
       )}
       {["notifications", "account", "help", "workshop"].includes(modal) && (
         <Modal

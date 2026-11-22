@@ -167,6 +167,14 @@ router.post('/:id/decide', requirePermission('approvals', 'approve'), async (req
       dealershipId,
     });
 
+    if (updated.approval_category === 'expense' && updated.reference_id) {
+      const nextStatus = decision === 'approved' ? 'approved' : 'rejected';
+      await query(
+        `UPDATE expenses SET status = $1, updated_at = NOW() WHERE reference = $2 OR id::text = $2`,
+        [nextStatus, updated.reference_id]
+      );
+    }
+
     // Operational integration: apply approved work order edit
     if (updated.approval_category === 'work_order_edit' && (decision || '').toLowerCase() === 'approved') {
       try {
