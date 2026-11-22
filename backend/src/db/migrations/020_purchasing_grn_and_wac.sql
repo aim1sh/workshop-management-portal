@@ -176,19 +176,22 @@ ALTER TABLE stock_movements
   ADD COLUMN IF NOT EXISTS return_id UUID REFERENCES part_returns(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS counter_sale_id UUID REFERENCES counter_sales(id) ON DELETE SET NULL;
 
--- 9. Seed document sequences for 2026 across PP-01 (Flagship) and PP-02 (Apex Motors)
+-- 9. Seed document sequences for 2026 across existing dealerships (PP-01 Flagship and PP-02 Apex Motors)
 INSERT INTO document_sequences (dealership_id, department_code, document_type, fiscal_year, last_number, prefix)
-VALUES
-  ('00000000-0000-0000-0000-000000000001', 'DEP-PRT', 'grn', 2026, 0, 'PP-GRN'),
-  ('00000000-0000-0000-0000-000000000001', 'DEP-PRT', 'transfer', 2026, 0, 'PP-TRF'),
-  ('00000000-0000-0000-0000-000000000001', 'DEP-PRT', 'issue', 2026, 0, 'PP-ISS'),
-  ('00000000-0000-0000-0000-000000000001', 'DEP-PRT', 'counter_sale', 2026, 0, 'PP-CS'),
-  ('00000000-0000-0000-0000-000000000001', 'DEP-PRT', 'adjustment', 2026, 0, 'PP-ADJ'),
-  ('00000000-0000-0000-0000-000000000001', 'DEP-PRT', 'return', 2026, 0, 'PP-RET'),
-  ('00000000-0000-0000-0000-000000000002', 'DEP-PRT', 'grn', 2026, 0, 'AP-GRN'),
-  ('00000000-0000-0000-0000-000000000002', 'DEP-PRT', 'transfer', 2026, 0, 'AP-TRF'),
-  ('00000000-0000-0000-0000-000000000002', 'DEP-PRT', 'issue', 2026, 0, 'AP-ISS'),
-  ('00000000-0000-0000-0000-000000000002', 'DEP-PRT', 'counter_sale', 2026, 0, 'AP-CS'),
-  ('00000000-0000-0000-0000-000000000002', 'DEP-PRT', 'adjustment', 2026, 0, 'AP-ADJ'),
-  ('00000000-0000-0000-0000-000000000002', 'DEP-PRT', 'return', 2026, 0, 'AP-RET')
+SELECT d.id, s.department_code, s.document_type, s.fiscal_year, s.last_number, s.prefix
+FROM (VALUES
+  ('00000000-0000-0000-0000-000000000001'::uuid, 'DEP-PRT', 'grn', 2026, 0, 'PP-GRN'),
+  ('00000000-0000-0000-0000-000000000001'::uuid, 'DEP-PRT', 'transfer', 2026, 0, 'PP-TRF'),
+  ('00000000-0000-0000-0000-000000000001'::uuid, 'DEP-PRT', 'issue', 2026, 0, 'PP-ISS'),
+  ('00000000-0000-0000-0000-000000000001'::uuid, 'DEP-PRT', 'counter_sale', 2026, 0, 'PP-CS'),
+  ('00000000-0000-0000-0000-000000000001'::uuid, 'DEP-PRT', 'adjustment', 2026, 0, 'PP-ADJ'),
+  ('00000000-0000-0000-0000-000000000001'::uuid, 'DEP-PRT', 'return', 2026, 0, 'PP-RET'),
+  ('00000000-0000-0000-0000-000000000002'::uuid, 'DEP-PRT', 'grn', 2026, 0, 'AP-GRN'),
+  ('00000000-0000-0000-0000-000000000002'::uuid, 'DEP-PRT', 'transfer', 2026, 0, 'AP-TRF'),
+  ('00000000-0000-0000-0000-000000000002'::uuid, 'DEP-PRT', 'issue', 2026, 0, 'AP-ISS'),
+  ('00000000-0000-0000-0000-000000000002'::uuid, 'DEP-PRT', 'counter_sale', 2026, 0, 'AP-CS'),
+  ('00000000-0000-0000-0000-000000000002'::uuid, 'DEP-PRT', 'adjustment', 2026, 0, 'AP-ADJ'),
+  ('00000000-0000-0000-0000-000000000002'::uuid, 'DEP-PRT', 'return', 2026, 0, 'AP-RET')
+) AS s(dealership_id, department_code, document_type, fiscal_year, last_number, prefix)
+JOIN dealerships d ON d.id = s.dealership_id
 ON CONFLICT (dealership_id, department_code, document_type, fiscal_year) DO NOTHING;
