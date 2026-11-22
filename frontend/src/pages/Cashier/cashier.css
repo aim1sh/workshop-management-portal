@@ -46,13 +46,6 @@
 .cash-metrics > div + div { border-left: 1px solid var(--cash-stroke); }
 .cash-metrics span, .cash-record-row small, .cash-session-row small, .cash-table small { display: block; color: var(--cash-muted); font-size: 12px; }
 .cash-metrics strong { font-size: clamp(15px, 2vw, 20px); display: block; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.cash-tabs { display: flex; gap: 4px; flex-wrap: wrap; padding: 6px; border: 1px solid var(--cash-stroke); border-radius: 11px; background: #fff; }
-.cash-tabs a {
-  display: inline-flex; align-items: center; gap: 7px; padding: 9px 12px;
-  border-radius: 7px; color: var(--cash-muted); font-weight: 720; text-decoration: none;
-}
-.cash-tabs a:hover { color: var(--cash-accent-dark); background: #f4f8f5; }
-.cash-tabs a.current { color: var(--cash-accent-dark); background: #e6f4eb; }
 .cash-panel {
   display: grid; align-content: start; gap: 14px; background: #fff; border-radius: 12px;
   border: 1px solid var(--cash-stroke); padding: clamp(14px, 2vw, 22px); min-width: 0;
