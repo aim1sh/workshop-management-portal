@@ -6,19 +6,13 @@ import {
   Search,
   Check,
   X,
-  Lock,
-  Building2,
-  Mail,
-  Phone,
   Power,
   ShieldCheck,
-  CheckCircle2,
 } from "lucide-react"
 import { Badge, Button, Modal, PageHeading, Avatar } from "../../components/ui"
 import { fetchBackendApi } from "../../api/client"
 
 interface RolePermission {
-  resource: string
   can_view: boolean
   can_create: boolean
   can_edit: boolean
@@ -34,7 +28,7 @@ interface RoleItem {
   code: string
   department_code?: string
   description?: string
-  permissions: RolePermission[]
+  permissions: Record<string, RolePermission>
 }
 
 interface EmployeeItem {
@@ -75,21 +69,13 @@ export function EmployeesAdminPage({ notify }: { notify: (msg: string) => void }
   const loadData = async () => {
     try {
       setLoading(true)
-      const [usersRes, rolesRes] = await Promise.all([
-        fetchBackendApi("/admin/users"),
-        fetchBackendApi("/admin/roles"),
+      const [usersData, rolesData] = await Promise.all([
+        fetchBackendApi<{ users: EmployeeItem[] }>("/admin/users"),
+        fetchBackendApi<{ roles: RoleItem[] }>("/admin/roles"),
       ])
-      if (usersRes.ok) {
-        const uData = await usersRes.json()
-        setEmployees(uData.users || [])
-      }
-      if (rolesRes.ok) {
-        const rData = await rolesRes.json()
-        setRoles(rData.roles || [])
-        if (rData.roles?.length > 0 && !newRoleId) {
-          setNewRoleId(rData.roles[0].id)
-        }
-      }
+      setEmployees(usersData.users || [])
+      setRoles(rolesData.roles || [])
+      setNewRoleId((current) => current || rolesData.roles?.[0]?.id || "")
     } catch (err: any) {
       console.error("Failed to load employees:", err)
       notify("Failed to connect to administration server.")
@@ -108,7 +94,7 @@ export function EmployeesAdminPage({ notify }: { notify: (msg: string) => void }
     setErrorMessage("")
     try {
       const selectedRole = roles.find((r) => r.id === newRoleId)
-      const res = await fetchBackendApi("/admin/users", {
+      await fetchBackendApi("/admin/users", {
         method: "POST",
         body: JSON.stringify({
           fullName: newFullName,
@@ -120,11 +106,6 @@ export function EmployeesAdminPage({ notify }: { notify: (msg: string) => void }
           role: selectedRole?.code || "technician",
         }),
       })
-
-      if (!res.ok) {
-        const errData = await res.json()
-        throw new Error(errData.error || "Failed to create employee")
-      }
 
       notify(`Employee account created for ${newFullName}.`)
       setShowAddModal(false)
@@ -147,14 +128,10 @@ export function EmployeesAdminPage({ notify }: { notify: (msg: string) => void }
     if (!window.confirm(confirmMsg)) return
 
     try {
-      const res = await fetchBackendApi(`/admin/users/${emp.id}`, {
+      await fetchBackendApi(`/admin/users/${emp.id}`, {
         method: "PATCH",
         body: JSON.stringify({ is_active: nextState }),
       })
-      if (!res.ok) {
-        const err = await res.json()
-        throw new Error(err.error || "Failed to update status")
-      }
       notify(`Staff member ${emp.full_name} is now ${nextState ? "Active" : "Deactivated"}.`)
       await loadData()
     } catch (err: any) {
@@ -508,7 +485,12 @@ export function EmployeesAdminPage({ notify }: { notify: (msg: string) => void }
                     const resources = [
                       "work_orders",
                       "invoices",
-                      "receipts",
+                      "cashier",
+                      "counter_sales",
+                      "counter_sale_prices",
+                      "cashier_corrections",
+                      "cashier_movements",
+                      "cashier_review",
                       "parts",
                       "customers",
                       "users",
@@ -516,7 +498,7 @@ export function EmployeesAdminPage({ notify }: { notify: (msg: string) => void }
                     ]
 
                     return resources.map((resKey) => {
-                      const perm = activeRole?.permissions?.find((p) => p.resource === resKey)
+                      const perm = activeRole?.permissions?.[resKey]
 
                       const renderAction = (val?: boolean) => {
                         const effective = isSuper || Boolean(val)

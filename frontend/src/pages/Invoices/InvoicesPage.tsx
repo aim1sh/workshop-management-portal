@@ -86,9 +86,11 @@ interface CustomerOption {
 export function InvoicesPage({
   currentUser,
   notify,
+  canCreate = true,
   onInvoicesChanged,
 }: {
   currentUser?: AuthUser | null
+  canCreate?: boolean
   notify: (s: string) => void
   config?: any
   onAdd?: (r: Row) => void
@@ -409,16 +411,18 @@ export function InvoicesPage({
           <RotateCw size={15} />
           Refresh
         </Button>
-        <Button
-          variant="primary"
-          onClick={() => {
-            setShowNewModal(true)
-            setErrorMessage("")
-          }}
-        >
-          <Plus size={16} />
-          New Invoice
-        </Button>
+        {canCreate !== false && (
+          <Button
+            variant="primary"
+            onClick={() => {
+              setShowNewModal(true)
+              setErrorMessage("")
+            }}
+          >
+            <Plus size={16} />
+            New Invoice
+          </Button>
+        )}
       </PageHeading>
 
       {/* Summary Cards with Filter Selection */}

@@ -8,6 +8,12 @@ const DEFAULT_PREFIXES = {
   sales_invoice: 'PP-INV',
   purchase_order: 'PP-PO',
   gate_pass: 'PP-GP',
+  grn: 'PP-GRN',
+  transfer: 'PP-TRF',
+  issue: 'PP-ISS',
+  counter_sale: 'PP-CS',
+  adjustment: 'PP-ADJ',
+  return: 'PP-RET',
 };
 
 /**

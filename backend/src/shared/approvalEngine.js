@@ -1,14 +1,21 @@
-import { query } from './db.js';
+import { query, withTransaction } from './db.js';
 import { logAudit } from '../middleware/audit.js';
 
 export const VALID_APPROVAL_CATEGORIES = [
   'discount',
   'reversal',
+  'refund',
+  'cash_in',
+  'cash_out',
+  'cash_discrepancy',
   'cancellation',
   'write_off',
   'credit_limit',
   'purchase_order',
   'expense',
+  'stock_adjustment',
+  'part_adjustment',
+  'work_order_edit',
 ];
 
 export const VALID_DECISIONS = ['approved', 'rejected'];
@@ -26,6 +33,8 @@ export async function requestApproval({
   requestedBy,
   requestedAmount = 0,
   detailsJson = {},
+  workshopId = undefined,
+  client = null,
 }) {
   if (!approvalCategory || !referenceType || !referenceId || !requestedBy) {
     const err = new Error('Missing required fields for approval request: category, referenceType, referenceId, and requestedBy are required.');
@@ -33,7 +42,7 @@ export async function requestApproval({
     throw err;
   }
 
-  const { rows } = await query(
+  const { rows } = await (client ? client.query.bind(client) : query)(
     `INSERT INTO approval_requests (
        dealership_id, department_code, approval_category, reference_type,
        reference_id, requested_by, requested_amount, details_json, status
@@ -54,6 +63,7 @@ export async function requestApproval({
   const request = rows[0];
 
   await logAudit({
+    workshopId, client,
     dealershipId,
     departmentCode,
     userId: requestedBy,
@@ -81,6 +91,9 @@ export async function decideApproval({
   decidedBy,
   decision,
   reason,
+  beforeDecision,
+  applyDecision,
+  workshopId,
   dealershipId = '00000000-0000-0000-0000-000000000001',
 }) {
   const normalizedDecision = (decision || '').toLowerCase().trim();
@@ -97,65 +110,72 @@ export async function decideApproval({
     throw err;
   }
 
-  const { rows: existingRows } = await query(
-    `SELECT * FROM approval_requests WHERE id = $1`,
-    [approvalId]
-  );
+  return withTransaction(async (client) => {
+    const { rows: existingRows } = await client.query(
+      `SELECT * FROM approval_requests WHERE id = $1 AND dealership_id = $2 FOR UPDATE`,
+      [approvalId, dealershipId]
+    );
 
-  if (existingRows.length === 0) {
-    const err = new Error('Approval request not found.');
-    err.status = 404;
-    throw err;
-  }
+    if (existingRows.length === 0) {
+      const err = new Error('Approval request not found.');
+      err.status = 404;
+      throw err;
+    }
 
-  const request = existingRows[0];
+    const request = existingRows[0];
 
-  if (request.status !== 'pending') {
-    const err = new Error(`Approval request has already been ${request.status}.`);
-    err.status = 400;
-    throw err;
-  }
+    if (request.status !== 'pending') {
+      const err = new Error(`Approval request has already been ${request.status}.`);
+      err.status = 400;
+      throw err;
+    }
 
-  // Segregation of Duties: Application Level Anti-Self-Approval
-  if (request.requested_by === decidedBy) {
-    const err = new Error('Segregation of duties violation: Requester cannot approve their own request.');
-    err.status = 403;
-    throw err;
-  }
+    // Segregation of Duties: Application Level Anti-Self-Approval
+    if (request.requested_by === decidedBy) {
+      const err = new Error('Segregation of duties violation: Requester cannot approve their own request.');
+      err.status = 403;
+      throw err;
+    }
 
-  const { rows: updatedRows } = await query(
-    `UPDATE approval_requests
-     SET status = $1,
-         decided_by = $2,
-         decided_at = NOW(),
-         decision_reason = $3,
-         updated_at = NOW()
-     WHERE id = $4
-     RETURNING *`,
-    [normalizedDecision, decidedBy, cleanReason, approvalId]
-  );
+    await beforeDecision?.(request);
 
-  const updated = updatedRows[0];
+    const { rows: updatedRows } = await client.query(
+      `UPDATE approval_requests
+       SET status = $1,
+           decided_by = $2,
+           decided_at = NOW(),
+           decision_reason = $3,
+           updated_at = NOW()
+       WHERE id = $4
+       RETURNING *`,
+      [normalizedDecision, decidedBy, cleanReason, approvalId]
+    );
 
-  await logAudit({
-    dealershipId: updated.dealership_id,
-    departmentCode: updated.department_code,
-    userId: decidedBy,
-    action: `APPROVAL_${normalizedDecision.toUpperCase()}`,
-    entityType: 'approval_requests',
-    entityId: updated.id,
-    beforeState: { status: request.status },
-    afterState: { status: updated.status, decided_by: decidedBy, reason: cleanReason },
-    metadata: {
-      decision: normalizedDecision,
-      reason: cleanReason,
-      referenceType: updated.reference_type,
-      referenceId: updated.reference_id,
-      category: updated.approval_category,
-    },
+    const updated = updatedRows[0];
+
+    await applyDecision?.(client, updated);
+
+    await logAudit({
+      client, workshopId,
+      dealershipId: updated.dealership_id,
+      departmentCode: updated.department_code,
+      userId: decidedBy,
+      action: `APPROVAL_${normalizedDecision.toUpperCase()}`,
+      entityType: 'approval_requests',
+      entityId: updated.id,
+      beforeState: { status: request.status },
+      afterState: { status: updated.status, decided_by: decidedBy, reason: cleanReason },
+      metadata: {
+        decision: normalizedDecision,
+        reason: cleanReason,
+        referenceType: updated.reference_type,
+        referenceId: updated.reference_id,
+        category: updated.approval_category,
+      },
+    });
+
+    return updated;
   });
-
-  return updated;
 }
 
 export default {

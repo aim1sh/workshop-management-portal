@@ -172,7 +172,7 @@ cd backend && npm install && cd ..
    ```
 
 2. **Run database migrations**:
-   Run the migration runner to apply migrations `001` through `008`:
+   Run the migration runner to apply all numbered migrations through `022`:
    ```bash
    cd backend
    npm run migrate
@@ -242,6 +242,14 @@ This runs both the backend and frontend concurrently with color-coded terminal l
 - `BACKEND_API_URL` defaults to `http://localhost:5001/api` (overridable via `VITE_BACKEND_API_URL` in `frontend/.env`).
 - Backend CORS explicitly allows `http://localhost:8443`, `http://localhost:5173`, and the value of `FRONTEND_URL`.
 - *Note for developers:* As detailed in `docs/backend-audit.md`, current dashboard views in `frontend/src/App.tsx` use in-memory demo state with preloaded fixtures. Integration tasks will connect UI pages to the backend endpoints using `fetchBackendApi()` from `frontend/src/api/client.ts`.
+
+---
+
+## Cashier sales counter
+
+**Independent contributor QA and requirements mapping are pending.**
+
+See the [Cashier sales counter guide](docs/verification/cashier-sales-counter.md) for setup, demo roles, checkout, closing and verification.
 
 ---
 

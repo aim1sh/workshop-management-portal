@@ -45,9 +45,9 @@ import {
 } from "lucide-react"
 
 // Core Data & UI
-import { initialBookings, initialJobs, directories, money, type Row, type Booking, type Job } from "./data"
+import { directories, money, type Row, type Booking, type Job } from "./data"
 import { Avatar, Button, Modal } from "./components/ui"
-import { fetchBackendApi, getStoredToken, setStoredToken, getActiveDepartmentCode, setActiveDepartmentCode } from "./api/client"
+import { fetchBackendApi, getStoredToken, setStoredToken, getActiveWorkshopId, setActiveWorkshopId, getActiveDepartmentCode, setActiveDepartmentCode } from "./api/client"
 import LoginPage from "./pages/Auth/LoginPage"
 import { AuthGuard, type AuthUser, type WorkshopInfo } from "./components/auth/AuthGuard"
 import { useIdleTimeout } from "./hooks/useIdleTimeout"
@@ -81,6 +81,8 @@ import { NotFoundPage } from "./pages/NotFound/NotFoundPage"
 import { EmployeesAdminPage } from "./pages/Settings/EmployeesAdminPage"
 import { AuditExplorerPage } from "./pages/Activity/AuditExplorerPage"
 import { ApprovalsPage } from "./pages/Approvals/ApprovalsPage"
+import CashierPage from "./pages/Cashier/CashierPage"
+import { getCashierNavigation } from "./pages/Cashier/navigation"
 import { PlatformAdminPage } from "./pages/Platform/PlatformAdminPage"
 import { AccessDenied } from "./components/auth/AccessDenied"
 import { hasPermission, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
@@ -186,7 +188,7 @@ function AppContent() {
   const [bookings, setBookings] = useState<Booking[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   const [technicians, setTechnicians] = useState<string[]>([])
-  const [data, setData] = useState({
+  const [data, setData] = useState<typeof directories>({
     ...directories,
     customers: { ...directories.customers, rows: [] },
     vehicles: { ...directories.vehicles, rows: [] },
@@ -207,12 +209,21 @@ function AppContent() {
   const [departments, setDepartments] = useState<{ id: string; name: string; code: string }[]>([])
   const [currentDept, setCurrentDept] = useState(getActiveDepartmentCode())
 
+  const cashierRole = ["cashier", "pos_cashier"].includes(currentUser?.role.toLowerCase() || "")
+
+  const cashierLinks = currentUser ? getCashierNavigation(currentUser) : []
+  const cashierView = location.pathname.startsWith("/cashier/") ? location.pathname.split("/")[2]
+    : location.pathname === "/cashier" ? "" : null
+  const activeCashierLink = cashierLinks.find(({ view, aliases }) => view === cashierView || (cashierView !== null && aliases?.includes(cashierView)))
+    ?? (cashierView === "" ? cashierLinks.find(({ view }) => view === "invoices") : undefined)
+
   // Dynamic role-filtered navigation groups
   const filteredNavGroups = navGroups
     .map((group) => ({
       ...group,
       items: group.items.filter(([_, __, ___, resource, action]) => {
         if (!currentUser) return true
+        if (cashierRole) return false
         if (resource === "overview") {
           return (
             hasPermission(currentUser, "invoices", "view") ||
@@ -231,11 +242,11 @@ function AppContent() {
       const canOverview =
         hasPermission(currentUser, "invoices", "view") ||
         ["director", "owner", "accounts_manager"].includes(currentUser?.role?.toLowerCase() || "")
-      if (!canOverview) {
+      if (cashierRole || !canOverview) {
         navigate(getAuthorizedLandingPage(currentUser), { replace: true })
       }
     }
-  }, [currentUser, location.pathname, navigate])
+  }, [cashierRole, currentUser, location.pathname, navigate])
 
   useEffect(() => {
     fetchBackendApi<{ departments: { id: string; name: string; code: string }[] }>("organization/departments")
@@ -247,14 +258,25 @@ function AppContent() {
       .catch(() => {})
   }, [])
 
-  const { isWarningVisible, secondsRemaining, stayLoggedIn } = useIdleTimeout({
-    onTimeout: () => {
-      setStoredToken(null)
-      setCurrentUser(null)
-      fetchBackendApi("auth/logout", { method: "POST" }).catch(() => {})
-      navigate("/login")
-    },
-  })
+  const signOut = async () => {
+    const request = fetchBackendApi("auth/logout", { method: "POST" })
+    setStoredToken(null)
+    setActiveWorkshopId(null)
+    setCurrentUser(null)
+    setModal("")
+    navigate("/login", { replace: true })
+    await request.catch(() => {})
+  }
+
+  useEffect(() => {
+    const handleAccountChange = (event: StorageEvent) => {
+      if (event.key === "pitperks_access_token" || event.key === "pitperks_workshop_id") window.location.reload()
+    }
+    window.addEventListener("storage", handleAccountChange)
+    return () => window.removeEventListener("storage", handleAccountChange)
+  }, [])
+
+  const { isWarningVisible, secondsRemaining, stayLoggedIn } = useIdleTimeout({ onTimeout: signOut })
 
   const refreshInvoices = () => {
     if (!currentUser) return
@@ -469,6 +491,48 @@ function AppContent() {
 
     refreshInvoices()
 
+    if (hasPermission(currentUser, "expenses", "view")) {
+      fetchBackendApi<{
+        items: Array<{
+          id?: string
+          reference?: string
+          description?: string
+          category?: string
+          date?: string
+          expenseDate?: string
+          amount?: number
+          status?: string
+        }>
+      }>("expenses")
+        .then((res) => {
+          if (res?.items) {
+            setData((prev) => ({
+              ...prev,
+              expenses: {
+                ...prev.expenses,
+                rows: res.items.map((exp) => ({
+                  Reference: exp.reference || exp.id || "EXP-0101",
+                  Description: exp.description || "General Operating Expense",
+                  Category: exp.category || "General",
+                  "Issue Date": exp.date || exp.expenseDate
+                    ? new Date(exp.date || exp.expenseDate!).toLocaleDateString("en-GB", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })
+                    : "—",
+                  Amount: money(exp.amount || 0),
+                  Status: exp.status || "Recorded",
+                })),
+              },
+            }))
+          }
+        })
+        .catch(() => {})
+    } else {
+      setData((prev) => ({ ...prev, expenses: { ...prev.expenses, rows: [] } }))
+    }
+
     if (hasPermission(currentUser, "organization", "edit")) {
       fetchBackendApi<{ items: Array<{ id?: string; name?: string; fullName?: string; role?: string; email?: string; specialty?: string; activeJobs?: number; status?: string; isActive?: boolean }> }>("employees")
         .then((res) => {
@@ -513,8 +577,11 @@ function AppContent() {
     return () => window.removeEventListener("keydown", handler)
   }, [])
 
+  const serviceRows = data.services.rows.map((row) => ({ ...row, Service: String(row.Service || "") }))
   const title =
-    location.pathname === "/bookings/new"
+    location.pathname.startsWith("/cashier")
+      ? "Cashier workspace"
+      : location.pathname === "/bookings/new"
       ? "New Booking"
       : location.pathname === "/work-orders/new"
         ? "New Work Order"
@@ -668,7 +735,20 @@ function AppContent() {
           </span>
           <ChevronDown size={14} />
         </button>
-        <nav>
+        <nav aria-label="Sidebar">
+          {cashierLinks.length > 0 && (
+            <div className="nav-group" role="group" aria-label="Cashier workspace">
+              {cashierLinks.map(({ label, path, icon: Icon }) => (
+                <Link key={path} to={path} title={label} aria-label={label}
+                  aria-current={activeCashierLink?.path === path ? "page" : undefined}
+                  className={`nav-link${activeCashierLink?.path === path ? " active" : ""}`}
+                  onClick={() => setMobile(false)}>
+                  <Icon size={18} />
+                  <span>{label}</span>
+                </Link>
+              ))}
+            </div>
+          )}
           {filteredNavGroups.map((group, gi) => {
             const isClosed = closedGroups.includes(group.label)
             return (
@@ -900,6 +980,13 @@ function AppContent() {
         <main>
           <Routes>
             <Route
+              path="/cashier/*"
+              element={currentUser && !currentUser.isPlatformAdmin && hasPermission(currentUser, "cashier", "view") ? (
+                <CashierPage key={`${currentWorkshop?.id || getActiveWorkshopId()}:${currentUser.id}`}
+                  user={currentUser} workshopId={currentWorkshop?.id || getActiveWorkshopId()} logout={signOut} />
+              ) : <AccessDenied user={currentUser} resourceName="Cashier workspace" />}
+            />
+            <Route
               path="/"
               element={
                 currentUser?.isPlatformAdmin ? (
@@ -955,7 +1042,7 @@ function AppContent() {
                   <NewBookingPage
                     bookings={bookings}
                     setBookings={setBookings}
-                    services={data.services.rows}
+                    services={serviceRows}
                     notify={notify}
                     technicians={technicians}
                   />
@@ -984,7 +1071,11 @@ function AppContent() {
                 hasPermission(currentUser, "work_orders", "view") ? (
                   <WorkOrdersPage
                     jobs={jobs}
+                    setJobs={setJobs}
                     open={open}
+                    notify={notify}
+                    currentUser={currentUser}
+                    technicians={technicians}
                     canCreate={hasPermission(currentUser, "work_orders", "create")}
                   />
                 ) : (
@@ -1000,7 +1091,7 @@ function AppContent() {
                     jobs={jobs}
                     setJobs={setJobs}
                     bookings={bookings}
-                    services={data.services.rows}
+                    services={serviceRows}
                     notify={notify}
                     technicians={technicians}
                   />
@@ -1017,6 +1108,8 @@ function AppContent() {
                     jobs={jobs}
                     setJobs={setJobs}
                     notify={notify}
+                    currentUser={currentUser}
+                    technicians={technicians}
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Work Order Details" />
@@ -1088,6 +1181,9 @@ function AppContent() {
                 hasPermission(currentUser, "invoices", "view") ? (
                   <InvoicesPage
                     currentUser={currentUser}
+                    config={data.invoices}
+                    canCreate={hasPermission(currentUser, "invoices", "create")}
+                    onAdd={(r) => updateDirectory("invoices", r)}
                     notify={notify}
                     onInvoicesChanged={refreshInvoices}
                   />
@@ -1133,6 +1229,8 @@ function AppContent() {
                 hasPermission(currentUser, "inventory", "view") ? (
                   <InventoryPage
                     config={data.parts}
+                    canCreateCounterSale={hasPermission(currentUser, "counter_sales", "create")}
+                    canOverrideCounterPrice={hasPermission(currentUser, "counter_sale_prices", "create")}
                     onAdd={(r) => updateDirectory("parts", r)}
                     notify={notify}
                   />
@@ -1147,6 +1245,8 @@ function AppContent() {
                 hasPermission(currentUser, "inventory", "view") ? (
                   <InventoryPage
                     config={data.parts}
+                    canCreateCounterSale={hasPermission(currentUser, "counter_sales", "create")}
+                    canOverrideCounterPrice={hasPermission(currentUser, "counter_sale_prices", "create")}
                     onAdd={(r) => updateDirectory("parts", r)}
                     notify={notify}
                   />
@@ -1283,7 +1383,7 @@ function AppContent() {
               path="/approvals"
               element={
                 hasPermission(currentUser, "approvals", "view") ? (
-                  <ApprovalsPage notify={notify} />
+                  <ApprovalsPage notify={notify} userId={currentUser?.id} canDecide={hasPermission(currentUser, "approvals", "approve")} />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Approvals" />
                 )
@@ -1376,7 +1476,23 @@ function AppContent() {
               </label>
               <label>
                 Phone
-                <input name="phone" required pattern="[0-9+ ()-]{10,16}" />
+                <input
+                  name="phone"
+                  type="tel"
+                  required
+                  placeholder="e.g. 0300 1234567"
+                  onKeyDown={(e) => {
+                    if (
+                      !/[0-9+\s()-]/.test(e.key) &&
+                      !["Backspace", "Delete", "ArrowLeft", "ArrowRight", "Tab", "Enter"].includes(e.key)
+                    ) {
+                      e.preventDefault()
+                    }
+                  }}
+                  onInput={(e) => {
+                    e.currentTarget.value = e.currentTarget.value.replace(/[^0-9+\s()-]/g, "")
+                  }}
+                />
               </label>
               <Button variant="primary" type="submit">
                 Add customer
@@ -1438,7 +1554,7 @@ function AppContent() {
               </div>
               <Button
                 onClick={() => {
-                  navigate("/settings")
+                  navigate(cashierRole ? "/cashier/account" : "/settings")
                   setModal("")
                 }}
               >
@@ -1448,13 +1564,7 @@ function AppContent() {
               <button
                 type="button"
                 className="w-full mt-3 py-2 px-4 rounded-xl text-xs font-semibold text-rose-300 bg-rose-500/10 border border-rose-500/30 hover:bg-rose-500/20 transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                onClick={async () => {
-                  setStoredToken(null)
-                  setCurrentUser(null)
-                  await fetchBackendApi("auth/logout", { method: "POST" }).catch(() => {})
-                  setModal("")
-                  navigate("/login")
-                }}
+                onClick={signOut}
               >
                 Sign Out of PitPerks
               </button>

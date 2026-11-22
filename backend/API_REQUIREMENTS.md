@@ -114,3 +114,22 @@ These cannot be verified against this frontend-only repository:
 
 Backend security and database migrations remain integration work, not implemented
 production protections.
+
+## Cashier sales counter
+
+The authenticated cashier API is mounted at `/api/cashier`. Reads inherit the active workshop membership. Checkout requires the cashier and payment creation grants. Parts POS also requires counter-sale creation.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /cashier/workspace` | Active register, employee, workshop and session totals |
+| `GET /cashier/pos` | Catalog filtered by location, text, category or exact barcode |
+| `POST /cashier/pos/checkout` | Atomic direct sale and full verified payment |
+| `GET /cashier/invoices`, `GET /cashier/invoices/:id` | Payable queue and invoice detail |
+| `POST /cashier/invoices/:id/checkout` | One or more tenders against an issued invoice |
+| `GET /cashier/pending`, `POST /cashier/pending/:id/decide` | External tender verification |
+| `GET /cashier/receipts`, `GET /cashier/receipts/:id` | Receipt search and reprint data |
+| `GET /cashier/sessions`, `POST /cashier/sessions`, `POST /cashier/sessions/:id/close` | Register opening, closing and reconciliation |
+| `GET /cashier/requests`, `POST /cashier/requests`, `POST /cashier/requests/:id/execute` | Review and complete corrections and drawer movements |
+| `GET /cashier/journal` | Tenant-scoped settlement journal for Accounts and Directors |
+
+Checkout accepts a request `key`, the open `sessionId`, `expectedBalance` and `tenders`. Reuse the same key with the same payload if a reply is interrupted. Direct checkout also accepts a `sale` with a selling `locationId`, an optional existing `customerId` and `items` with part IDs, quantities and the quoted unit prices. The server resolves and validates current prices. See the [cashier guide](../docs/verification/cashier-sales-counter.md) for permissions and supported settlement states.

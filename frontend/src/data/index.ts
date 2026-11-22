@@ -14,6 +14,7 @@ export type Booking = {
 
 export type Job = {
   id: string
+  jobReference?: string
   customer: string
   vehicle: string
   plate: string
@@ -106,9 +107,14 @@ export const directories: Record<
     columns: [
       "Invoice",
       "Customer",
+      "Phone",
+      "Workshop",
       "Work order",
-      "Issued",
+      "Quantity",
       "Amount",
+      "Total",
+      "Issued",
+      "Due date",
       "Status",
     ],
     action: "New Invoice",
@@ -185,7 +191,7 @@ export const directories: Record<
       "Reference",
       "Description",
       "Category",
-      "Date",
+      "Issue Date",
       "Amount",
       "Status",
     ],
