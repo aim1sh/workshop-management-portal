@@ -82,7 +82,7 @@ import { EmployeesAdminPage } from "./pages/Settings/EmployeesAdminPage"
 import { AuditExplorerPage } from "./pages/Activity/AuditExplorerPage"
 import { ApprovalsPage } from "./pages/Approvals/ApprovalsPage"
 import CashierPage from "./pages/Cashier/CashierPage"
-import { getCashierNavigation } from "./pages/Cashier/navigation"
+import { getCashierNavigation, isCashierUser } from "./pages/Cashier/navigation"
 import { PlatformAdminPage } from "./pages/Platform/PlatformAdminPage"
 import { AccessDenied } from "./components/auth/AccessDenied"
 import { hasPermission, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
@@ -209,9 +209,9 @@ function AppContent() {
   const [departments, setDepartments] = useState<{ id: string; name: string; code: string }[]>([])
   const [currentDept, setCurrentDept] = useState(getActiveDepartmentCode())
 
-  const cashierRole = ["cashier", "pos_cashier"].includes(currentUser?.role.toLowerCase() || "")
+  const cashierRole = isCashierUser(currentUser)
 
-  const cashierLinks = currentUser ? getCashierNavigation(currentUser) : []
+  const cashierLinks = currentUser && cashierRole ? getCashierNavigation(currentUser) : []
   const cashierView = location.pathname.startsWith("/cashier/") ? location.pathname.split("/")[2]
     : location.pathname === "/cashier" ? "" : null
   const activeCashierLink = cashierLinks.find(({ view, aliases }) => view === cashierView || (cashierView !== null && aliases?.includes(cashierView)))
@@ -744,7 +744,7 @@ function AppContent() {
           <ChevronDown size={14} />
         </button>
         <nav aria-label="Sidebar">
-          {cashierLinks.length > 0 && (
+          {cashierRole && cashierLinks.length > 0 && (
             <div className="nav-group" role="group" aria-label="Cashier workspace">
               {cashierLinks.map(({ label, path, icon: Icon }) => (
                 <Link key={path} to={path} title={label} aria-label={label}
@@ -989,7 +989,7 @@ function AppContent() {
           <Routes>
             <Route
               path="/cashier/*"
-              element={currentUser && !currentUser.isPlatformAdmin && hasPermission(currentUser, "cashier", "view") ? (
+              element={currentUser && !currentUser.isPlatformAdmin && cashierRole && hasPermission(currentUser, "cashier", "view") ? (
                 <CashierPage key={`${currentWorkshop?.id || getActiveWorkshopId()}:${currentUser.id}`}
                   user={currentUser} workshopId={currentWorkshop?.id || getActiveWorkshopId()} logout={signOut} />
               ) : <AccessDenied user={currentUser} resourceName="Cashier workspace" />}

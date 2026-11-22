@@ -28,6 +28,13 @@ export function hasPermission(
     return action === "view"
   }
 
+  // Non-cashier roles cannot access cashier workspace features
+  if (!["cashier", "pos_cashier"].includes(role)) {
+    if (["cashier", "cashier_review", "cashier_corrections", "cashier_movements", "counter_sales"].includes(resource)) {
+      return false
+    }
+  }
+
   // Tenant Directors and Owners have full operational & administrative authority
   if (role === "owner" || role === "director") {
     // Platform administration routes are strictly reserved for platform admins

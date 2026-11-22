@@ -2,7 +2,8 @@ import { useState } from "react"
 import { CircleUserRound, LogOut, RefreshCw, Store, Vault } from "lucide-react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import type { AuthUser } from "../../components/auth/AuthGuard"
-import { getCashierNavigation } from "./navigation"
+import { AccessDenied } from "../../components/auth/AccessDenied"
+import { getCashierNavigation, isCashierUser } from "./navigation"
 import { hasPermission } from "../../hooks/usePermissions"
 import { DirectPos, InvoiceCheckout } from "./CheckoutPanel"
 import { ClosingPanel, SessionPanel } from "./SessionPanel"
@@ -12,6 +13,10 @@ import { Empty, ErrorNote, Loading, Status, useCashQuery, useCheckoutAttempt } f
 import "./cashier.css"
 
 export default function CashierPage({ user, workshopId, logout }: { user: AuthUser; workshopId: string; logout: () => void }) {
+  if (!isCashierUser(user)) {
+    return <AccessDenied user={user} resourceName="Cashier workspace" />
+  }
+
   const route = useParams()["*"] || ""
   const [view, id] = route.split("/")
   const navigate = useNavigate()
