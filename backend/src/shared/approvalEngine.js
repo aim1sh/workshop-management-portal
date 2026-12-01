@@ -12,6 +12,7 @@ export const VALID_APPROVAL_CATEGORIES = [
   'write_off',
   'credit_limit',
   'purchase_order',
+  'expense',
   'stock_adjustment',
   'part_adjustment',
   'work_order_edit',

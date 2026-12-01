@@ -33,6 +33,7 @@ export function WorkOrdersPage({
   notify,
   currentUser,
   technicians = [],
+  canCreate = true,
 }: {
   jobs: Job[]
   setJobs?: React.Dispatch<React.SetStateAction<Job[]>> | ((jobs: Job[]) => void)
@@ -40,6 +41,7 @@ export function WorkOrdersPage({
   notify?: (s: string) => void
   currentUser?: any
   technicians?: string[]
+  canCreate?: boolean
 }) {
   const [search, setSearch] = useState("")
   const [status, setStatus] = useState(
@@ -239,12 +241,14 @@ export function WorkOrdersPage({
             Workboard
           </Button>
         </Link>
-        <Link to="/work-orders/new">
-          <Button variant="primary">
-            <Plus size={16} />
-            New Work Order
-          </Button>
-        </Link>
+        {canCreate !== false && (
+          <Link to="/work-orders/new">
+            <Button variant="primary">
+              <Plus size={16} />
+              New Work Order
+            </Button>
+          </Link>
+        )}
       </PageHeading>
 
       {/* Flashcards / Status Metric Cards */}

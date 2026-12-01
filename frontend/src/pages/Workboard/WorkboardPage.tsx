@@ -10,9 +10,11 @@ import { Avatar, Badge, Button, PageHeading, FilterBar } from "../../components/
 export function WorkboardPage({
   jobs,
   open,
+  canCreate = true,
 }: {
   jobs: Job[]
   open: (s: string) => void
+  canCreate?: boolean
 }) {
   const [search, setSearch] = useState("")
   const [status, setStatus] = useState("")
@@ -23,12 +25,14 @@ export function WorkboardPage({
         title="Workshop workboard"
         description="Every vehicle. Every stage. One shared view."
       >
-        <Link to="/work-orders/new">
-          <Button variant="primary">
-            <Plus size={17} />
-            New Work Order
-          </Button>
-        </Link>
+        {canCreate !== false && (
+          <Link to="/work-orders/new">
+            <Button variant="primary">
+              <Plus size={17} />
+              New Work Order
+            </Button>
+          </Link>
+        )}
       </PageHeading>
       <FilterBar
         search={search}
