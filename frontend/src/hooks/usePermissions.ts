@@ -95,16 +95,16 @@ export function hasPermission(
       return false
 
     case "cashier":
-      if (resource === "payments") {
+      if (resource === "payments" || resource === "cashier") {
         return ["view", "create", "export"].includes(action)
       }
-      if (["invoices", "customers", "cashier"].includes(resource)) {
+      if (["invoices", "customers"].includes(resource)) {
         return action === "view"
       }
       return false
 
     case "accounts_manager":
-      if (["invoices", "payments", "expenses"].includes(resource)) {
+      if (["accounts", "invoices", "payments", "expenses", "cashier"].includes(resource)) {
         return ["view", "create", "edit", "approve", "export", "reverse"].includes(action)
       }
       if (resource === "approvals") {

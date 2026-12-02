@@ -10,9 +10,11 @@ import {
   useNavigate,
 } from "react-router-dom"
 import {
+  AlertCircle,
   ArrowRight,
   ArrowUpRight,
   Bell,
+  BookOpen,
   Building2,
   CalendarDays,
   Car,
@@ -24,12 +26,14 @@ import {
   FileCheck2,
   FileText,
   Gift,
+  Landmark,
   LayoutDashboard,
   LayoutGrid,
   List,
   Menu,
   Package,
   PanelLeftClose,
+  Receipt,
   Search,
   Settings,
   ShieldCheck,
@@ -82,6 +86,10 @@ import { EmployeesAdminPage } from "./pages/Settings/EmployeesAdminPage"
 import { AuditExplorerPage } from "./pages/Activity/AuditExplorerPage"
 import { ApprovalsPage } from "./pages/Approvals/ApprovalsPage"
 import { PlatformAdminPage } from "./pages/Platform/PlatformAdminPage"
+import { ChartOfAccountsPage } from "./pages/Accounts/ChartOfAccountsPage"
+import { FinancialReportsPage } from "./pages/Accounts/FinancialReportsPage"
+import { BankRegisterPage } from "./pages/Accounts/BankRegisterPage"
+import { CashierTerminalPage } from "./pages/Cashier/CashierTerminalPage"
 import { AccessDenied } from "./components/auth/AccessDenied"
 import { hasPermission, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
 
@@ -115,6 +123,16 @@ const navGroups: NavGroup[] = [
       ["Service Catalog", "/services", List, "services", "view"],
       ["Estimates", "/estimates", FileCheck2, "work_orders", "view"],
       ["Invoices", "/invoices", FileText, "invoices", "view"],
+    ],
+  },
+  {
+    label: "ACCOUNTS & FINANCE",
+    items: [
+      ["Chart of Accounts & GL", "/accounts/chart-of-accounts", BookOpen, "accounts", "view"],
+      ["Financial Statements", "/accounts/reports", ChartNoAxesCombined, "accounts", "view"],
+      ["Bank Registers", "/accounts/bank-registers", Landmark, "accounts", "view"],
+      ["Operating Expenses", "/expenses", Wallet, "expenses", "view"],
+      ["Cashier Terminal", "/cashier/terminal", Receipt, "cashier", "view"],
     ],
   },
   {
@@ -1171,13 +1189,49 @@ function AppContent() {
               path="/expenses"
               element={
                 hasPermission(currentUser, "expenses", "view") ? (
-                  <ExpensesPage
-                    config={data.expenses}
-                    onAdd={(r) => updateDirectory("expenses", r)}
-                    notify={notify}
-                  />
+                  <ExpensesPage notify={notify} />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Expenses" />
+                )
+              }
+            />
+            <Route
+              path="/accounts/chart-of-accounts"
+              element={
+                hasPermission(currentUser, "accounts", "view") ? (
+                  <ChartOfAccountsPage notify={notify} />
+                ) : (
+                  <AccessDenied user={currentUser} resourceName="Chart of Accounts" />
+                )
+              }
+            />
+            <Route
+              path="/accounts/reports"
+              element={
+                hasPermission(currentUser, "accounts", "view") ? (
+                  <FinancialReportsPage notify={notify} />
+                ) : (
+                  <AccessDenied user={currentUser} resourceName="Financial Reports" />
+                )
+              }
+            />
+            <Route
+              path="/accounts/bank-registers"
+              element={
+                hasPermission(currentUser, "accounts", "view") ? (
+                  <BankRegisterPage notify={notify} />
+                ) : (
+                  <AccessDenied user={currentUser} resourceName="Bank Registers" />
+                )
+              }
+            />
+            <Route
+              path="/cashier/terminal"
+              element={
+                hasPermission(currentUser, "cashier", "view") ? (
+                  <CashierTerminalPage notify={notify} />
+                ) : (
+                  <AccessDenied user={currentUser} resourceName="Cashier Terminal" />
                 )
               }
             />
@@ -1270,18 +1324,21 @@ function AppContent() {
           </footer>
         </main>
       </div>
-      {toast && (
-        <div className="toast" role="status">
-          <Check size={18} />
-          {toast}
-          <button
-            aria-label="Dismiss notification"
-            onClick={() => setToast("")}
-          >
-            <X size={16} />
-          </button>
-        </div>
-      )}
+      {toast && (() => {
+        const isError = /error|failed|rejected|invalid|unbalanced|forbidden|cancelled|closed/i.test(toast)
+        return (
+          <div className={`toast ${isError ? "toast-error" : ""}`} role="status">
+            {isError ? <AlertCircle size={18} className="text-rose-200" /> : <Check size={18} />}
+            <span>{toast}</span>
+            <button
+              aria-label="Dismiss notification"
+              onClick={() => setToast("")}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )
+      })()}
       {modal === "customer" && (
         <Modal title="Add customer" onClose={() => setModal("")}>
           <form

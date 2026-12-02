@@ -27,6 +27,8 @@ const IDS = {
   tech_ali:   '00000000-0000-0000-0000-000000000011',
   tech_usman: '00000000-0000-0000-0000-000000000012',
   tech_hassan:'00000000-0000-0000-0000-000000000013',
+  role_director:   '00000000-0000-0000-0000-000000000101',
+  role_technician: '00000000-0000-0000-0000-000000000103',
   cust_ahmed: '00000000-0000-0000-0000-000000000020',
   cust_sara:  '00000000-0000-0000-0000-000000000021',
   cust_bilal: '00000000-0000-0000-0000-000000000022',
@@ -107,16 +109,20 @@ async function seed() {
 
     // 3. Memberships
     const memberships = [
-      [IDS.owner,   'owner'],
-      [IDS.tech_ali,'technician'],
-      [IDS.tech_usman,'technician'],
-      [IDS.tech_hassan,'technician'],
+      [IDS.owner,       'owner',      IDS.role_director,   'DEP-ACC'],
+      [IDS.tech_ali,    'technician', IDS.role_technician, 'DEP-MEC'],
+      [IDS.tech_usman,  'technician', IDS.role_technician, 'DEP-MEC'],
+      [IDS.tech_hassan, 'technician', IDS.role_technician, 'DEP-MEC'],
     ];
-    for (const [userId, role] of memberships) {
+    for (const [userId, role, roleId, deptCode] of memberships) {
       await client.query(`
-        INSERT INTO workshop_memberships (workshop_id, user_id, role, joined_at)
-        VALUES ($1,$2,$3,NOW()) ON CONFLICT (workshop_id, user_id) DO NOTHING
-      `, [IDS.workshop, userId, role]);
+        INSERT INTO workshop_memberships (workshop_id, user_id, role, role_id, department_code, joined_at)
+        VALUES ($1, $2, $3, $4, $5, NOW())
+        ON CONFLICT (workshop_id, user_id) DO UPDATE
+        SET role = EXCLUDED.role,
+            role_id = EXCLUDED.role_id,
+            department_code = EXCLUDED.department_code
+      `, [IDS.workshop, userId, role, roleId, deptCode]);
     }
 
     // 4. Service category
