@@ -4,6 +4,7 @@ import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } fro
 import { cashierContext, once } from '../cashier/cashierData.js';
 import { logAudit } from '../../middleware/audit.js';
 import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
+import { requireModule, requireFeature } from '../../middleware/tenantAccess.js';
 import {
   listLocations,
   listPartsCatalog,
@@ -68,7 +69,7 @@ router.post('/catalog', requirePermission('inventory', 'create'), async (req, re
 // ==========================================
 // 3. Goods Receipt Notes (GRN) Receiving
 // ==========================================
-router.post('/goods-receipt', requirePermission('inventory', 'edit'), async (req, res, next) => {
+router.post('/goods-receipt', requireFeature('purchase_orders.grn_receiving'), requirePermission('inventory', 'edit'), async (req, res, next) => {
   try {
     const { dealershipId, workshopId, userId } = getTenantContext(req);
     const result = await receiveGoods({
@@ -93,7 +94,7 @@ router.post('/goods-receipt', requirePermission('inventory', 'edit'), async (req
 // ==========================================
 // 4. Inter-Store Transfers
 // ==========================================
-router.post('/transfers', requirePermission('inventory', 'edit'), async (req, res, next) => {
+router.post('/transfers', requireFeature('inventory.transfers'), requirePermission('inventory', 'edit'), async (req, res, next) => {
   try {
     const { dealershipId, userId } = getTenantContext(req);
     const result = await transferStock({
@@ -114,7 +115,7 @@ router.post('/transfers', requirePermission('inventory', 'edit'), async (req, re
 // ==========================================
 // 5. Job Card Dispensing
 // ==========================================
-router.post('/issue-to-job', requirePermission('inventory', 'edit'), async (req, res, next) => {
+router.post('/issue-to-job', requireFeature('work_orders.parts_issuance'), requirePermission('inventory', 'edit'), async (req, res, next) => {
   try {
     const { dealershipId, workshopId, userId } = getTenantContext(req);
     const result = await issueToJob({
@@ -135,13 +136,16 @@ router.post('/issue-to-job', requirePermission('inventory', 'edit'), async (req,
 // ==========================================
 // 6. Counter Sales
 // ==========================================
-router.post('/counter-sales', requirePermission('inventory', 'create'), requirePermission('counter_sales', 'create'), async (req, res, next) => {
+router.post('/counter-sales', requireModule('counter_sales'), requireFeature('counter_sales.retail_pos'), requirePermission('inventory', 'create'), requirePermission('counter_sales', 'create'), async (req, res, next) => {
   try {
     const { dealershipId, workshopId, userId } = getTenantContext(req);
     if (req.membership.isPlatformAdmin) throw new ForbiddenError('An active business membership is required.');
     const create = (transaction) => createCounterSale({
       transaction,
-      allowPriceOverride: Boolean(req.membership.isSuper || req.membership.actions?.counter_sale_prices?.create),
+      allowPriceOverride: Boolean(
+        (req.tenantCapabilities?.features?.['counter_sales.price_override'] === true) &&
+        (req.membership.isSuper || req.membership.actions?.counter_sale_prices?.create)
+      ),
       dealershipId,
       workshopId,
       customerName: req.body.customerName,
@@ -164,7 +168,7 @@ router.post('/counter-sales', requirePermission('inventory', 'create'), requireP
 // ==========================================
 // 7. Multi-Channel Returns
 // ==========================================
-router.post('/returns', requirePermission('inventory', 'edit'), async (req, res, next) => {
+router.post('/returns', requireFeature('inventory.returns'), requirePermission('inventory', 'edit'), async (req, res, next) => {
   try {
     const { dealershipId, userId } = getTenantContext(req);
     const result = await processReturn({
@@ -186,7 +190,7 @@ router.post('/returns', requirePermission('inventory', 'edit'), async (req, res,
 // ==========================================
 // 8. Physical Stock Adjustments (Approval-Gated)
 // ==========================================
-router.post('/adjustments', requirePermission('inventory', 'edit'), async (req, res, next) => {
+router.post('/adjustments', requireFeature('inventory.cycle_counts'), requirePermission('inventory', 'edit'), async (req, res, next) => {
   try {
     const { dealershipId, userId } = getTenantContext(req);
     const result = await requestStockAdjustment({
@@ -227,7 +231,7 @@ router.get('/movements', requirePermission('inventory', 'view'), async (req, res
   }
 });
 
-router.get('/valuation', requirePermission('inventory', 'view'), async (req, res, next) => {
+router.get('/valuation', requireFeature('inventory.wac_valuation'), requirePermission('inventory', 'view'), async (req, res, next) => {
   try {
     const { dealershipId } = getTenantContext(req);
     const report = await getValuationReport(dealershipId);

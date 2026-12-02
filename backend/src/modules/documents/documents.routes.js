@@ -2,8 +2,10 @@ import { Router } from 'express';
 import { query } from '../../shared/db.js';
 import storage from '../../shared/storage.js';
 import { logAudit } from '../../middleware/audit.js';
+import { requireFeature } from '../../middleware/tenantAccess.js';
 
 const router = Router();
+router.use(requireFeature('customers.kyc_documents'));
 
 // POST /api/documents/upload
 router.post('/upload', async (req, res, next) => {

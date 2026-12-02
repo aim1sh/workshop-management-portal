@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { query } from '../../shared/db.js';
 import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
+import { requireModule } from '../../middleware/tenantAccess.js';
 
 const router = Router();
 
 // GET /api/suppliers
-router.get('/', requirePermission('suppliers', 'view'), async (req, res, next) => {
+router.get('/', requireModule('suppliers'), requirePermission('suppliers', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await query(
@@ -31,7 +32,7 @@ router.get('/', requirePermission('suppliers', 'view'), async (req, res, next) =
 });
 
 // GET /api/purchase-orders
-router.get('/purchase-orders', requirePermission('suppliers', 'view'), async (req, res, next) => {
+router.get('/purchase-orders', requireModule('purchase_orders'), requirePermission('suppliers', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await query(

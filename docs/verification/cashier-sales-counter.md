@@ -11,7 +11,10 @@ cd backend
 npm run migrate
 npm run seed
 npm run seed:demo
+npm run seed:cashier
 ```
+
+`seed:cashier` is an idempotent acceptance fixture for the Cashier workspace. On a clean demo database it opens Zainab's **Cashier training register** with PKR 2,000, adds four numbered receipts (cash with change, split cash/card, partial bank transfer, and a partially corrected cash receipt), payable invoices, one pending bank confirmation, refund/reversal states, and exact plus discrepancy closing histories. Rerunning it does not duplicate posted financial records. If Zainab already has an open session, its opening cash and posted activity are preserved and the pending bank confirmation is attached to that session so the Pending payments flow remains testable.
 
 Open the frontend using its usual preview. Under **PitPerks Flagship Dealership**, select **Cashier · Zainab Bibi** or sign in as `zainab@autocare.example` with the development demo password. Her landing route is `/cashier`. Other useful cards include **POS Cashier · Nadia Zahid**, **Accounts Manager · Omair Farooq**, **Managing Director · Hassan Ahmed**, **Parts Storekeeper · Bilal Qureshi**, and **Apex Motors Cashier · Anita Bano**.
 

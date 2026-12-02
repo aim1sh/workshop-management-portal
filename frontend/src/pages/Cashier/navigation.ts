@@ -4,7 +4,14 @@ import {
 import type { AuthUser } from "../../components/auth/AuthGuard"
 import { hasPermission } from "../../hooks/usePermissions"
 
+export function isCashierUser(user: AuthUser | null | undefined): boolean {
+  if (!user) return false
+  const role = (user.role || "").toLowerCase()
+  return ["cashier", "pos_cashier"].includes(role)
+}
+
 export function getCashierNavigation(user: AuthUser) {
+  if (!isCashierUser(user)) return []
   if (user.isPlatformAdmin || !hasPermission(user, "cashier", "view")) return []
 
   const canCollect = hasPermission(user, "cashier", "create") && hasPermission(user, "payments", "create")

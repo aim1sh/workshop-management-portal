@@ -10,6 +10,7 @@ import {
   useNavigate,
 } from "react-router-dom"
 import {
+  AlertTriangle,
   ArrowRight,
   ArrowUpRight,
   Bell,
@@ -49,7 +50,7 @@ import { directories, money, type Row, type Booking, type Job } from "./data"
 import { Avatar, Button, Modal } from "./components/ui"
 import { fetchBackendApi, getStoredToken, setStoredToken, getActiveWorkshopId, setActiveWorkshopId, getActiveDepartmentCode, setActiveDepartmentCode } from "./api/client"
 import LoginPage from "./pages/Auth/LoginPage"
-import { AuthGuard, type AuthUser, type WorkshopInfo } from "./components/auth/AuthGuard"
+import { AuthGuard, type AuthUser, type WorkshopInfo, type TenantInfo, type TenantCapabilities, type NavigationItem } from "./components/auth/AuthGuard"
 import { useIdleTimeout } from "./hooks/useIdleTimeout"
 
 // Organized Page Components
@@ -85,70 +86,70 @@ import CashierPage from "./pages/Cashier/CashierPage"
 import { getCashierNavigation } from "./pages/Cashier/navigation"
 import { PlatformAdminPage } from "./pages/Platform/PlatformAdminPage"
 import { AccessDenied } from "./components/auth/AccessDenied"
-import { hasPermission, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
+import { hasPermission, isModuleEnabled, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
 
-type NavItem = [string, string, LucideIcon, string?, PermissionAction?]
+type NavItem = [string, string, LucideIcon, string?, PermissionAction?, string?]
 interface NavGroup {
   label: string
   items: NavItem[]
 }
 
 const navGroups: NavGroup[] = [
-  { label: "", items: [["Overview", "/", LayoutDashboard, "overview", "view"]] },
+  { label: "", items: [["Overview", "/", LayoutDashboard, "overview", "view", "overview"]] },
   {
     label: "OPERATIONS",
     items: [
-      ["Bookings", "/bookings", CalendarDays, "bookings", "view"],
-      ["Workboard", "/workboard", LayoutGrid, "work_orders", "view"],
-      ["Work Orders", "/work-orders", Wrench, "work_orders", "view"],
-      ["Approvals", "/approvals", ShieldCheck, "approvals", "view"],
+      ["Bookings", "/bookings", CalendarDays, "bookings", "view", "bookings"],
+      ["Workboard", "/workboard", LayoutGrid, "work_orders", "view", "workboard"],
+      ["Work Orders", "/work-orders", Wrench, "work_orders", "view", "work_orders"],
+      ["Approvals", "/approvals", ShieldCheck, "approvals", "view", "approvals"],
     ],
   },
   {
     label: "CUSTOMERS & VEHICLES",
     items: [
-      ["Customers", "/customers", Users, "customers", "view"],
-      ["Vehicles", "/vehicles", Car, "vehicles", "view"],
+      ["Customers", "/customers", Users, "customers", "view", "customers"],
+      ["Vehicles", "/vehicles", Car, "vehicles", "view", "vehicles"],
     ],
   },
   {
     label: "SERVICES & BILLING",
     items: [
-      ["Service Catalog", "/services", List, "services", "view"],
-      ["Estimates", "/estimates", FileCheck2, "work_orders", "view"],
-      ["Invoices", "/invoices", FileText, "invoices", "view"],
+      ["Service Catalog", "/services", List, "services", "view", "services"],
+      ["Estimates", "/estimates", FileCheck2, "work_orders", "view", "estimates"],
+      ["Invoices", "/invoices", FileText, "invoices", "view", "invoices"],
     ],
   },
   {
     label: "TEAM",
     items: [
-      ["Employees", "/employees", Users, "organization", "edit"],
-      ["Staff & Roles", "/settings/employees", Users, "organization", "edit"],
-      ["Schedule & Assignments", "/schedule", CalendarDays, "work_orders", "view"],
+      ["Employees", "/employees", Users, "organization", "edit", "employees"],
+      ["Staff & Roles", "/settings/employees", Users, "organization", "edit", "employees"],
+      ["Schedule & Assignments", "/schedule", CalendarDays, "work_orders", "view", "schedule"],
     ],
   },
   {
     label: "INVENTORY",
     items: [
-      ["Parts", "/parts", Package, "inventory", "view"],
-      ["Suppliers", "/suppliers", Truck, "suppliers", "view"],
-      ["Purchase Orders", "/purchase-orders", FileText, "suppliers", "view"],
+      ["Parts", "/parts", Package, "inventory", "view", "inventory"],
+      ["Suppliers", "/suppliers", Truck, "suppliers", "view", "suppliers"],
+      ["Purchase Orders", "/purchase-orders", FileText, "suppliers", "view", "purchase_orders"],
     ],
   },
   {
     label: "GROWTH",
     items: [
-      ["Offers & Perks", "/offers", Gift, "offers", "view"],
-      ["Redemptions", "/redemptions", Tag, "offers", "view"],
-      ["Reviews", "/reviews", Star, "reviews", "view"],
+      ["Offers & Perks", "/offers", Gift, "offers", "view", "growth_offers"],
+      ["Redemptions", "/redemptions", Tag, "offers", "view", "growth_redemptions"],
+      ["Reviews", "/reviews", Star, "reviews", "view", "growth_reviews"],
     ],
   },
   {
     label: "INSIGHTS",
     items: [
-      ["Reports & Analytics", "/reports", ChartNoAxesCombined, "reports", "view"],
-      ["Expenses", "/expenses", Wallet, "expenses", "view"],
-      ["Audit Trail", "/activity/audit-trail", FileText, "approvals", "view"],
+      ["Reports & Analytics", "/reports", ChartNoAxesCombined, "reports", "view", "reports"],
+      ["Expenses", "/expenses", Wallet, "expenses", "view", "expenses"],
+      ["Audit Trail", "/activity/audit-trail", FileText, "approvals", "view", "audit_trail"],
     ],
   },
   {
@@ -159,6 +160,28 @@ const navGroups: NavGroup[] = [
     ],
   },
 ]
+
+const NAV_ICON_MAP: Record<string, LucideIcon> = {
+  LayoutDashboard,
+  CalendarDays,
+  LayoutGrid,
+  Wrench,
+  ShieldCheck,
+  Users,
+  Car,
+  List,
+  FileCheck2,
+  FileText,
+  Package,
+  Truck,
+  Gift,
+  Tag,
+  Star,
+  ChartNoAxesCombined,
+  Wallet,
+  Settings,
+  Building2,
+}
 
 const allNav = navGroups.flatMap((g) => g.items)
 
@@ -185,6 +208,9 @@ function AppContent() {
   const navigate = useNavigate()
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [currentWorkshop, setCurrentWorkshop] = useState<WorkshopInfo | null>(null)
+  const [tenantInfo, setTenantInfo] = useState<TenantInfo | null>(null)
+  const [tenantCapabilities, setTenantCapabilities] = useState<TenantCapabilities | null>(null)
+  const [tenantNavigation, setTenantNavigation] = useState<NavigationItem[]>([])
   const [bookings, setBookings] = useState<Booking[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   const [technicians, setTechnicians] = useState<string[]>([])
@@ -210,6 +236,14 @@ function AppContent() {
   const [currentDept, setCurrentDept] = useState(getActiveDepartmentCode())
 
   const cashierRole = ["cashier", "pos_cashier"].includes(currentUser?.role.toLowerCase() || "")
+  const modEnabled = (key: string) => Boolean(currentUser?.isPlatformAdmin) || isModuleEnabled(tenantCapabilities, key)
+  const isBillingLeader = ["owner", "director", "manager", "accounts_manager"].includes(
+    currentUser?.role?.toLowerCase() || ""
+  )
+  const subscriptionWarning =
+    !currentUser?.isPlatformAdmin && isBillingLeader && tenantInfo?.subscription?.warningMessage
+      ? tenantInfo.subscription
+      : null
 
   const cashierLinks = currentUser ? getCashierNavigation(currentUser) : []
   const cashierView = location.pathname.startsWith("/cashier/") ? location.pathname.split("/")[2]
@@ -217,13 +251,37 @@ function AppContent() {
   const activeCashierLink = cashierLinks.find(({ view, aliases }) => view === cashierView || (cashierView !== null && aliases?.includes(cashierView)))
     ?? (cashierView === "" ? cashierLinks.find(({ view }) => view === "invoices") : undefined)
 
-  // Dynamic role-filtered navigation groups
-  const filteredNavGroups = navGroups
+  // Dynamic role- and module-filtered navigation groups (driven by canonical backend registry when available)
+  const resolvedSourceGroups: NavGroup[] =
+    currentUser && !currentUser.isPlatformAdmin && tenantNavigation.length > 0
+      ? (() => {
+          const groupMap = new Map<string, NavItem[]>()
+          for (const item of tenantNavigation) {
+            const Icon = NAV_ICON_MAP[item.iconName] || FileText
+            const navItem: NavItem = [
+              item.label,
+              item.routePath,
+              Icon,
+              item.requiredResource,
+              (item.requiredAction || "view") as PermissionAction,
+              item.moduleKey,
+            ]
+            if (!groupMap.has(item.group)) groupMap.set(item.group, [])
+            groupMap.get(item.group)!.push(navItem)
+          }
+          return Array.from(groupMap.entries()).map(([label, items]) => ({ label, items }))
+        })()
+      : navGroups
+
+  const filteredNavGroups = resolvedSourceGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter(([_, __, ___, resource, action]) => {
+      items: group.items.filter(([_, __, ___, resource, action, moduleKey]) => {
         if (!currentUser) return true
         if (cashierRole) return false
+        if (!currentUser.isPlatformAdmin && moduleKey && !isModuleEnabled(tenantCapabilities, moduleKey)) {
+          return false
+        }
         if (resource === "overview") {
           return (
             hasPermission(currentUser, "invoices", "view") ||
@@ -654,9 +712,12 @@ function AppContent() {
 
   return (
     <AuthGuard
-      onUserLoaded={(u, ws) => {
+      onUserLoaded={(u, ws, tenant, caps, nav) => {
         setCurrentUser(u)
         if (ws) setCurrentWorkshop(ws)
+        setTenantInfo(tenant ?? null)
+        setTenantCapabilities(caps ?? null)
+        setTenantNavigation(nav ?? [])
         if (u.departmentCode) {
           setCurrentDept(u.departmentCode)
           setActiveDepartmentCode(u.departmentCode)
@@ -731,7 +792,11 @@ function AppContent() {
           </span>
           <span>
             <strong>{currentWorkshop?.name || "AutoCare Workshop"}</strong>
-            <small>{currentWorkshop?.city ? `${currentWorkshop.city} · ${currentWorkshop.dealershipName || "PitPerks"}` : "Gulberg, Lahore"}</small>
+            <small>
+              {currentWorkshop?.city
+                ? `${currentWorkshop.city} · ${tenantInfo?.edition?.name || currentWorkshop.dealershipName || "PitPerks"}`
+                : "Gulberg, Lahore"}
+            </small>
           </span>
           <ChevronDown size={14} />
         </button>
@@ -978,6 +1043,43 @@ function AppContent() {
           </div>
         </header>
         <main>
+          {subscriptionWarning && (
+            <div
+              role="alert"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+                padding: "10px 16px",
+                margin: "0 0 14px",
+                borderRadius: "8px",
+                background: subscriptionWarning.effectiveAccessMode === "read_only" ? "#FEF2F2" : "#FFFBEB",
+                border: `1px solid ${subscriptionWarning.effectiveAccessMode === "read_only" ? "#FECACA" : "#FDE68A"}`,
+                color: subscriptionWarning.effectiveAccessMode === "read_only" ? "#991B1B" : "#92400E",
+                fontSize: "13px",
+                fontWeight: 500,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>
+                    {subscriptionWarning.isPastDue
+                      ? subscriptionWarning.isInGracePeriod
+                        ? `Subscription Past Due (${subscriptionWarning.daysRemainingInGrace} day(s) left in grace)`
+                        : "Subscription Grace Period Expired"
+                      : `Subscription Status: ${subscriptionWarning.subscriptionStatus.toUpperCase()}`}
+                    :
+                  </strong>{" "}
+                  {subscriptionWarning.warningMessage}
+                </span>
+              </div>
+              <span style={{ fontSize: "11px", opacity: 0.85, whiteSpace: "nowrap" }}>
+                {tenantInfo?.edition?.name} · {tenantInfo?.code}
+              </span>
+            </div>
+          )}
           <Routes>
             <Route
               path="/cashier/*"
@@ -1022,7 +1124,7 @@ function AppContent() {
             <Route
               path="/bookings"
               element={
-                hasPermission(currentUser, "bookings", "view") ? (
+                modEnabled("bookings") && hasPermission(currentUser, "bookings", "view") ? (
                   <BookingsPage
                     bookings={bookings}
                     setBookings={setBookings}
@@ -1038,7 +1140,7 @@ function AppContent() {
             <Route
               path="/bookings/new"
               element={
-                hasPermission(currentUser, "bookings", "create") ? (
+                modEnabled("bookings") && hasPermission(currentUser, "bookings", "create") ? (
                   <NewBookingPage
                     bookings={bookings}
                     setBookings={setBookings}
@@ -1054,7 +1156,7 @@ function AppContent() {
             <Route
               path="/workboard"
               element={
-                hasPermission(currentUser, "work_orders", "view") ? (
+                modEnabled("workboard") && hasPermission(currentUser, "work_orders", "view") ? (
                   <WorkboardPage
                     jobs={jobs}
                     open={open}
@@ -1068,7 +1170,7 @@ function AppContent() {
             <Route
               path="/work-orders"
               element={
-                hasPermission(currentUser, "work_orders", "view") ? (
+                modEnabled("work_orders") && hasPermission(currentUser, "work_orders", "view") ? (
                   <WorkOrdersPage
                     jobs={jobs}
                     setJobs={setJobs}
@@ -1086,7 +1188,7 @@ function AppContent() {
             <Route
               path="/work-orders/new"
               element={
-                hasPermission(currentUser, "work_orders", "create") ? (
+                modEnabled("work_orders") && hasPermission(currentUser, "work_orders", "create") ? (
                   <NewWorkOrderPage
                     jobs={jobs}
                     setJobs={setJobs}
@@ -1103,7 +1205,7 @@ function AppContent() {
             <Route
               path="/work-orders/:id"
               element={
-                hasPermission(currentUser, "work_orders", "view") ? (
+                modEnabled("work_orders") && hasPermission(currentUser, "work_orders", "view") ? (
                   <WorkOrderDetailPage
                     jobs={jobs}
                     setJobs={setJobs}
@@ -1119,7 +1221,7 @@ function AppContent() {
             <Route
               path="/customers"
               element={
-                hasPermission(currentUser, "customers", "view") ? (
+                modEnabled("customers") && hasPermission(currentUser, "customers", "view") ? (
                   <CustomersPage
                     config={data.customers}
                     onAdd={(r) => updateDirectory("customers", r)}
@@ -1134,7 +1236,7 @@ function AppContent() {
             <Route
               path="/vehicles"
               element={
-                hasPermission(currentUser, "vehicles", "view") ? (
+                modEnabled("vehicles") && hasPermission(currentUser, "vehicles", "view") ? (
                   <VehiclesPage
                     config={data.vehicles}
                     onAdd={(r) => updateDirectory("vehicles", r)}
@@ -1148,8 +1250,9 @@ function AppContent() {
             <Route
               path="/services"
               element={
-                hasPermission(currentUser, "services", "view") ||
-                hasPermission(currentUser, "work_orders", "view") ? (
+                modEnabled("services") &&
+                (hasPermission(currentUser, "services", "view") ||
+                  hasPermission(currentUser, "work_orders", "view")) ? (
                   <ServicesPage
                     config={data.services}
                     onAdd={(r) => updateDirectory("services", r)}
@@ -1163,8 +1266,9 @@ function AppContent() {
             <Route
               path="/estimates"
               element={
-                hasPermission(currentUser, "work_orders", "view") ||
-                hasPermission(currentUser, "invoices", "view") ? (
+                modEnabled("estimates") &&
+                (hasPermission(currentUser, "work_orders", "view") ||
+                  hasPermission(currentUser, "invoices", "view")) ? (
                   <EstimatesPage
                     config={data.estimates}
                     onAdd={(r) => updateDirectory("estimates", r)}
@@ -1178,7 +1282,7 @@ function AppContent() {
             <Route
               path="/invoices"
               element={
-                hasPermission(currentUser, "invoices", "view") ? (
+                modEnabled("invoices") && hasPermission(currentUser, "invoices", "view") ? (
                   <InvoicesPage
                     currentUser={currentUser}
                     config={data.invoices}
@@ -1195,8 +1299,9 @@ function AppContent() {
             <Route
               path="/employees"
               element={
-                currentUser?.isPlatformAdmin ||
-                ["director", "owner"].includes(currentUser?.role?.toLowerCase() || "") ? (
+                modEnabled("employees") &&
+                (currentUser?.isPlatformAdmin ||
+                  ["director", "owner"].includes(currentUser?.role?.toLowerCase() || "")) ? (
                   <EmployeesPage
                     config={data.employees}
                     onAdd={(r) => updateDirectory("employees", r)}
@@ -1210,8 +1315,9 @@ function AppContent() {
             <Route
               path="/schedule"
               element={
-                hasPermission(currentUser, "work_orders", "view") ||
-                hasPermission(currentUser, "bookings", "view") ? (
+                modEnabled("schedule") &&
+                (hasPermission(currentUser, "work_orders", "view") ||
+                  hasPermission(currentUser, "bookings", "view")) ? (
                   <SchedulePage
                     jobs={jobs}
                     setJobs={setJobs}
@@ -1226,7 +1332,7 @@ function AppContent() {
             <Route
               path="/parts"
               element={
-                hasPermission(currentUser, "inventory", "view") ? (
+                modEnabled("inventory") && hasPermission(currentUser, "inventory", "view") ? (
                   <InventoryPage
                     config={data.parts}
                     canCreateCounterSale={hasPermission(currentUser, "counter_sales", "create")}
@@ -1242,7 +1348,7 @@ function AppContent() {
             <Route
               path="/inventory"
               element={
-                hasPermission(currentUser, "inventory", "view") ? (
+                modEnabled("inventory") && hasPermission(currentUser, "inventory", "view") ? (
                   <InventoryPage
                     config={data.parts}
                     canCreateCounterSale={hasPermission(currentUser, "counter_sales", "create")}
@@ -1258,7 +1364,7 @@ function AppContent() {
             <Route
               path="/suppliers"
               element={
-                hasPermission(currentUser, "suppliers", "view") ? (
+                modEnabled("suppliers") && hasPermission(currentUser, "suppliers", "view") ? (
                   <SuppliersPage
                     config={data.suppliers}
                     onAdd={(r) => updateDirectory("suppliers", r)}
@@ -1272,7 +1378,7 @@ function AppContent() {
             <Route
               path="/purchase-orders"
               element={
-                hasPermission(currentUser, "suppliers", "view") ? (
+                modEnabled("purchase_orders") && hasPermission(currentUser, "suppliers", "view") ? (
                   <PurchaseOrdersPage
                     config={data["purchase-orders"]}
                     onAdd={(r) => updateDirectory("purchase-orders", r)}
@@ -1286,10 +1392,11 @@ function AppContent() {
             <Route
               path="/offers"
               element={
-                hasPermission(currentUser, "customers", "view") ||
-                ["director", "owner", "salesperson"].includes(
-                  currentUser?.role?.toLowerCase() || ""
-                ) ? (
+                modEnabled("growth_offers") &&
+                (hasPermission(currentUser, "customers", "view") ||
+                  ["director", "owner", "salesperson"].includes(
+                    currentUser?.role?.toLowerCase() || ""
+                  )) ? (
                   <OffersPage
                     config={data.offers}
                     onAdd={(r) => updateDirectory("offers", r)}
@@ -1303,10 +1410,11 @@ function AppContent() {
             <Route
               path="/redemptions"
               element={
-                hasPermission(currentUser, "invoices", "view") ||
-                ["director", "owner", "cashier", "accounts_manager"].includes(
-                  currentUser?.role?.toLowerCase() || ""
-                ) ? (
+                modEnabled("growth_redemptions") &&
+                (hasPermission(currentUser, "invoices", "view") ||
+                  ["director", "owner", "cashier", "accounts_manager"].includes(
+                    currentUser?.role?.toLowerCase() || ""
+                  )) ? (
                   <RedemptionsPage
                     config={data.redemptions}
                     onAdd={(r) => updateDirectory("redemptions", r)}
@@ -1320,7 +1428,7 @@ function AppContent() {
             <Route
               path="/expenses"
               element={
-                hasPermission(currentUser, "expenses", "view") ? (
+                modEnabled("expenses") && hasPermission(currentUser, "expenses", "view") ? (
                   <ExpensesPage
                     currentUser={currentUser}
                     notify={notify}
@@ -1333,10 +1441,11 @@ function AppContent() {
             <Route
               path="/reviews"
               element={
-                hasPermission(currentUser, "customers", "view") ||
-                ["director", "owner", "service_advisor", "salesperson"].includes(
-                  currentUser?.role?.toLowerCase() || ""
-                ) ? (
+                modEnabled("growth_reviews") &&
+                (hasPermission(currentUser, "customers", "view") ||
+                  ["director", "owner", "service_advisor", "salesperson"].includes(
+                    currentUser?.role?.toLowerCase() || ""
+                  )) ? (
                   <ReviewsPage />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Customer Reviews" />
@@ -1346,7 +1455,7 @@ function AppContent() {
             <Route
               path="/reports"
               element={
-                hasPermission(currentUser, "reports", "view") ? (
+                modEnabled("reports") && hasPermission(currentUser, "reports", "view") ? (
                   <ReportsPage jobs={jobs} invoices={data.invoices.rows} />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Financial & Operational Reports" />

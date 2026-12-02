@@ -4,7 +4,8 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { config } from './config/index.js';
 import { checkConnection } from './shared/db.js';
-import { authenticate, requireAuth } from './middleware/auth.js';
+import { authenticate, requireAuth, DEFAULT_WORKSHOP_ID } from './middleware/auth.js';
+import { requireTenantActive, requireModule } from './middleware/tenantAccess.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 // Modular routes
@@ -96,41 +97,43 @@ app.use('/api/organization/departments', organizationRoutes);
 // Protect all subsequent operational routes with authentication
 app.use('/api', requireAuth);
 
-app.use('/api/organization', organizationRoutes);
 app.use('/api/platform', platformRoutes);
-app.use('/api/admin', adminUsersRoutes);
-app.use('/api', workshopRoutes);
-app.use('/api/bookings', bookingRoutes);
-app.use('/api/work-orders', workOrderRoutes);
-app.use('/api/customers', customerRoutes);
-app.use('/api/documents', documentRoutes);
-app.use('/api/approvals', approvalRoutes);
-app.use('/api/vehicles', vehicleRoutes);
-app.use('/api/services', serviceRoutes);
-app.use('/api/estimates', estimateRoutes);
-app.use('/api/invoices', invoiceRoutes);
-app.use('/api/cashier', cashierRoutes);
-app.use('/api/parts', inventoryRoutes);
-app.use('/api/inventory', inventoryRoutes);
-app.use('/api/suppliers', supplierRoutes);
-app.use('/api', supplierRoutes);
-app.use('/api/employees', teamRoutes);
-app.get('/api/technicians', async (req, res, next) => {
-  // Direct compatibility helper
+app.use('/api/organization', requireTenantActive, organizationRoutes);
+app.use('/api/admin', requireTenantActive, adminUsersRoutes);
+app.use('/api', requireTenantActive, workshopRoutes);
+app.use('/api/bookings', requireTenantActive, requireModule('bookings'), bookingRoutes);
+app.use('/api/work-orders', requireTenantActive, requireModule('work_orders'), workOrderRoutes);
+app.use('/api/customers', requireTenantActive, requireModule('customers'), customerRoutes);
+app.use('/api/documents', requireTenantActive, requireModule('customers'), documentRoutes);
+app.use('/api/approvals', requireTenantActive, requireModule('approvals'), approvalRoutes);
+app.use('/api/vehicles', requireTenantActive, requireModule('vehicles'), vehicleRoutes);
+app.use('/api/services', requireTenantActive, requireModule('services'), serviceRoutes);
+app.use('/api/estimates', requireTenantActive, requireModule('estimates'), estimateRoutes);
+app.use('/api/invoices', requireTenantActive, requireModule('invoices'), invoiceRoutes);
+app.use('/api/cashier', requireTenantActive, requireModule('cashier'), cashierRoutes);
+app.use('/api/parts', requireTenantActive, requireModule('inventory'), inventoryRoutes);
+app.use('/api/inventory', requireTenantActive, requireModule('inventory'), inventoryRoutes);
+app.use('/api/suppliers', requireTenantActive, requireModule('suppliers'), supplierRoutes);
+app.use('/api', requireTenantActive, supplierRoutes);
+app.use('/api/employees', requireTenantActive, requireModule('employees'), teamRoutes);
+app.get('/api/technicians', requireTenantActive, async (req, res, next) => {
+  // Direct compatibility helper (scoped to active workshop)
   try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await (await import('./shared/db.js')).query(
       `SELECT u.full_name FROM users u
        JOIN workshop_memberships m ON m.user_id = u.id
-       WHERE m.role IN ('technician', 'lead_technician') AND m.is_active = true
-       ORDER BY u.full_name ASC`
+       WHERE m.workshop_id = $1 AND m.role IN ('technician', 'lead_technician') AND m.is_active = true
+       ORDER BY u.full_name ASC`,
+      [workshopId]
     );
     res.json(rows.map(r => r.full_name));
   } catch (err) {
     next(err);
   }
 });
-app.use('/api', growthRoutes);
-app.use('/api/activity', activityRoutes);
+app.use('/api', requireTenantActive, growthRoutes);
+app.use('/api/activity', requireTenantActive, activityRoutes);
 
 // 6. Centralized Error Handler
 app.use(errorHandler);

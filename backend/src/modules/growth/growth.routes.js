@@ -3,6 +3,7 @@ import { query, withTransaction } from '../../shared/db.js';
 import { BusinessRuleError, NotFoundError, ValidationError } from '../../shared/errors.js';
 import { logAudit } from '../../middleware/audit.js';
 import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
+import { requireModule } from '../../middleware/tenantAccess.js';
 import { requestApproval } from '../../shared/approvalEngine.js';
 
 const router = Router();
@@ -11,7 +12,7 @@ const router = Router();
 const EXPENSE_APPROVAL_THRESHOLD = 25000;
 
 // GET /api/offers
-router.get('/offers', async (req, res, next) => {
+router.get('/offers', requireModule('growth_offers'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await query(
@@ -39,7 +40,7 @@ router.get('/offers', async (req, res, next) => {
 });
 
 // GET /api/redemptions
-router.get('/redemptions', async (req, res, next) => {
+router.get('/redemptions', requireModule('growth_redemptions'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await query(
@@ -68,7 +69,7 @@ router.get('/redemptions', async (req, res, next) => {
 });
 
 // GET /api/reviews
-router.get('/reviews', async (req, res, next) => {
+router.get('/reviews', requireModule('growth_reviews'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await query(
@@ -95,7 +96,7 @@ router.get('/reviews', async (req, res, next) => {
 });
 
 // GET /api/expenses (Complete recorded expenses list)
-router.get('/expenses', requirePermission('expenses', 'view'), async (req, res, next) => {
+router.get('/expenses', requireModule('expenses'), requirePermission('expenses', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { rows } = await query(
@@ -158,7 +159,7 @@ router.get('/expenses', requirePermission('expenses', 'view'), async (req, res, 
 });
 
 // POST /api/expenses (Record expense with validation & approval routing)
-router.post('/expenses', requirePermission('expenses', 'create'), async (req, res, next) => {
+router.post('/expenses', requireModule('expenses'), requirePermission('expenses', 'create'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;

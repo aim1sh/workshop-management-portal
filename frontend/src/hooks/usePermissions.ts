@@ -1,6 +1,33 @@
-import { type AuthUser } from "../components/auth/AuthGuard"
+import { type AuthUser, type TenantCapabilities } from "../components/auth/AuthGuard"
 
 export type PermissionAction = "view" | "create" | "edit" | "approve" | "export" | "reverse" | "delete"
+
+/**
+ * Checks whether a platform module is enabled for the active business tenant.
+ * Returns true if capabilities are not yet loaded or moduleKey is omitted.
+ */
+export function isModuleEnabled(
+  capabilities: TenantCapabilities | null | undefined,
+  moduleKey?: string,
+): boolean {
+  if (!moduleKey) return true
+  const modules = capabilities?.modules
+  if (!modules || Object.keys(modules).length === 0) return true
+  return modules[moduleKey] === true
+}
+
+/**
+ * Checks whether a granular feature flag is enabled for the active business tenant.
+ */
+export function isFeatureEnabled(
+  capabilities: TenantCapabilities | null | undefined,
+  featureKey?: string,
+): boolean {
+  if (!featureKey) return true
+  const features = capabilities?.features
+  if (!features || Object.keys(features).length === 0) return true
+  return features[featureKey] === true
+}
 
 /**
  * Evaluates whether a user has permission to perform an action on a resource.
@@ -26,6 +53,13 @@ export function hasPermission(
     }
     // Platform admin has oversight but doesn't perform local bay tasks
     return action === "view"
+  }
+
+  // Non-cashier roles cannot access cashier workspace features
+  if (!["cashier", "pos_cashier"].includes(role)) {
+    if (["cashier", "cashier_review", "cashier_corrections", "cashier_movements", "counter_sales"].includes(resource)) {
+      return false
+    }
   }
 
   // Tenant Directors and Owners have full operational & administrative authority

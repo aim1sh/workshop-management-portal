@@ -6,8 +6,9 @@ import { z } from 'zod';
 import { query } from '../../shared/db.js';
 import { config } from '../../config/index.js';
 import { validate } from '../../middleware/validate.js';
-import { AuthError, ValidationError } from '../../shared/errors.js';
+import { AuthError, ForbiddenError, ValidationError } from '../../shared/errors.js';
 import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requireAuth } from '../../middleware/auth.js';
+import { resolveTenantCapabilities } from '../platform/tenantCapabilities.js';
 import { logAudit } from '../../middleware/audit.js';
 
 const router = Router();
@@ -21,11 +22,14 @@ router.post('/login', validate(loginSchema), async (req, res, next) => {
   try {
     const { email, password } = req.body;
     const { rows } = await query(
-      `SELECT u.id, u.email, u.password_hash, u.full_name, u.is_active,
+      `SELECT u.id, u.email, u.password_hash, u.full_name, u.is_active, u.is_platform_admin,
               u.failed_login_attempts, u.locked_until,
-              m.role, m.permissions, m.workshop_id
+              m.role, m.permissions, m.workshop_id,
+              d.id AS dealership_id, d.status AS dealership_status, d.suspension_reason
        FROM users u
        LEFT JOIN workshop_memberships m ON m.user_id = u.id AND m.is_active = true
+       LEFT JOIN workshops w ON w.id = m.workshop_id
+       LEFT JOIN dealerships d ON d.id = w.dealership_id
        WHERE u.email = $1`,
       [email.toLowerCase().trim()]
     );
@@ -47,6 +51,17 @@ router.post('/login', validate(loginSchema), async (req, res, next) => {
     // Check active status
     if (!user.is_active) {
       throw new AuthError('Account has been deactivated. Please contact your administrator.');
+    }
+
+    if (!user.is_platform_admin && user.dealership_status && user.dealership_status !== 'active') {
+      const msg = user.dealership_status === 'suspended'
+        ? (user.suspension_reason
+            ? `This business account is suspended: ${user.suspension_reason}`
+            : 'This business account is currently suspended. Please contact platform support.')
+        : `This business account is currently ${user.dealership_status}.`;
+      const err = new ForbiddenError(msg);
+      err.code = user.dealership_status === 'suspended' ? 'TENANT_SUSPENDED' : 'TENANT_INACTIVE';
+      throw err;
     }
 
     const match = await bcryptjs.compare(password, user.password_hash);
@@ -173,7 +188,7 @@ router.get('/demo-accounts', async (req, res, next) => {
     const { rows: dealerships } = await query(`
       SELECT id, name, code, city, address
       FROM dealerships
-      WHERE is_active = true
+      WHERE is_active = true AND COALESCE(status, 'active') = 'active'
       ORDER BY code ASC
     `);
 
@@ -320,6 +335,27 @@ router.get('/session', requireAuth, async (req, res, next) => {
     );
 
     const user = userRows[0];
+    const resolvedDealershipId = user.dealership_id || req.dealershipId;
+    const caps = resolvedDealershipId ? await resolveTenantCapabilities(resolvedDealershipId) : null;
+
+    if (caps?.tenant && caps.tenant.status !== 'active') {
+      const err = new ForbiddenError(
+        caps.tenant.suspensionReason
+          ? `This business account is suspended: ${caps.tenant.suspensionReason}`
+          : `This business account is ${caps.tenant.status}.`
+      );
+      err.code = caps.tenant.status === 'suspended' ? 'TENANT_SUSPENDED' : 'TENANT_INACTIVE';
+      throw err;
+    }
+
+    if (caps?.tenant?.subscription?.effectiveAccessMode === 'blocked') {
+      const err = new ForbiddenError(
+        caps.tenant.subscription.warningMessage || 'Subscription access is currently restricted.'
+      );
+      err.code = 'SUBSCRIPTION_BLOCKED';
+      throw err;
+    }
+
     const ws = wsRows[0] || {
       name: 'PitPerks Workshop',
       address: 'Main Boulevard',
@@ -354,6 +390,9 @@ router.get('/session', requireAuth, async (req, res, next) => {
         email: ws.email,
         operatingHours: ws.operating_hours,
       },
+      tenant: caps ? caps.tenant : null,
+      capabilities: caps ? { modules: caps.modules, features: caps.features } : { modules: {}, features: {} },
+      navigation: caps ? caps.navigation : [],
     });
   } catch (err) {
     next(err);
