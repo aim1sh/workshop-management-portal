@@ -30,9 +30,63 @@ export interface AuthUser {
   isPlatformAdmin?: boolean
 }
 
+export interface TenantSubscriptionInfo {
+  subscriptionStatus: "trial" | "active" | "past_due" | "cancelled" | "expired"
+  isPastDue: boolean
+  gracePeriodDays: number
+  pastDueSince: string | null
+  graceExtendedUntil: string | null
+  graceExpiresAt: string | null
+  isInGracePeriod: boolean
+  isGraceExpired: boolean
+  daysRemainingInGrace: number
+  restrictedAccessPolicy: "warn_only" | "read_only" | "suspended"
+  effectiveAccessMode: "full" | "warn" | "read_only" | "blocked"
+  warningMessage: string | null
+  trialEndsAt: string | null
+  subscriptionEndsAt: string | null
+}
+
+export interface TenantInfo {
+  id: string
+  name: string
+  code: string
+  status: "active" | "suspended" | "pending" | "archived"
+  isActive: boolean
+  userLimit: number | null
+  edition: { id: string | null; key: string; name: string }
+  subscription: TenantSubscriptionInfo
+}
+
+export interface TenantCapabilities {
+  modules: Record<string, boolean>
+  features?: Record<string, boolean>
+}
+
+export interface NavigationItem {
+  id: string
+  key: string
+  moduleKey: string
+  featureKey: string | null
+  routePath: string
+  label: string
+  group: string
+  iconName: string
+  order: number
+  requiredResource: string
+  requiredAction: string
+  effectiveVisible: boolean
+}
+
 interface AuthGuardProps {
   children: React.ReactNode
-  onUserLoaded?: (user: AuthUser, workshop?: WorkshopInfo) => void
+  onUserLoaded?: (
+    user: AuthUser,
+    workshop?: WorkshopInfo,
+    tenant?: TenantInfo | null,
+    capabilities?: TenantCapabilities | null,
+    navigation?: NavigationItem[],
+  ) => void
 }
 
 export function AuthGuard({ children, onUserLoaded }: AuthGuardProps) {
@@ -55,11 +109,19 @@ export function AuthGuard({ children, onUserLoaded }: AuthGuardProps) {
       }
 
       try {
-        const res = await fetchBackendApi<{ user: AuthUser; workshop?: WorkshopInfo }>("session")
+        const res = await fetchBackendApi<{
+          user: AuthUser
+          workshop?: WorkshopInfo
+          tenant?: TenantInfo | null
+          capabilities?: TenantCapabilities | null
+          navigation?: NavigationItem[]
+        }>("session")
         if (isMounted) {
           if (res?.user) {
             setAuthenticated(true)
-            if (onUserLoaded) onUserLoaded(res.user, res.workshop)
+            if (onUserLoaded) {
+              onUserLoaded(res.user, res.workshop, res.tenant ?? null, res.capabilities ?? null, res.navigation ?? [])
+            }
           } else {
             setStoredToken(null)
             setAuthenticated(false)

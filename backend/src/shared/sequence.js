@@ -11,6 +11,12 @@ const DEFAULT_PREFIXES = {
   journal_voucher: 'PP-JV',
   cashier_session: 'PP-SESS',
   cashier_payout: 'PP-PAY',
+  grn: 'PP-GRN',
+  transfer: 'PP-TRF',
+  issue: 'PP-ISS',
+  counter_sale: 'PP-CS',
+  adjustment: 'PP-ADJ',
+  return: 'PP-RET',
 };
 
 /**

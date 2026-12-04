@@ -65,7 +65,11 @@ export async function authenticate(req, res, next) {
       `SELECT dealership_id FROM workshops WHERE id = $1`,
       [workshopId]
     );
-    const dealershipId = req.headers['x-dealership-id'] || wsRows[0]?.dealership_id || '00000000-0000-0000-0000-000000000001';
+    const dealershipId = wsRows[0]?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const requestedDealership = req.headers['x-dealership-id'];
+    if (req.user && requestedDealership && requestedDealership !== dealershipId) {
+      return next(new ForbiddenError('The selected business does not match this workshop'));
+    }
     const departmentCode = req.headers['x-department-code'] || 'DEP-MEC';
 
     req.workshopId = workshopId;
@@ -120,6 +124,9 @@ export async function authenticate(req, res, next) {
             }
           }
 
+          const rawPermissions = mem.permissions || (isSuper ? ['*'] : []);
+          const safePermissions = isSuper ? ['*'] : rawPermissions.filter(p => p !== '*');
+
           req.membership = {
             role: mem.role,
             roleCode: mem.role_code || mem.role,
@@ -127,7 +134,7 @@ export async function authenticate(req, res, next) {
             departmentCode: mem.department_code || departmentCode,
             isSuper,
             isPlatformAdmin: false,
-            permissions: mem.permissions || (isSuper ? ['*'] : []),
+            permissions: safePermissions,
             actions,
           };
         } else {
@@ -159,10 +166,55 @@ export function requirePlatformAdmin(req, res, next) {
 }
 
 export function requirePermission(resource, action = 'view') {
-  return (req, res, next) => {
+  return async (req, res, next) => {
+    const handleDenied = async (msg) => {
+      try {
+        const { logAudit } = await import('./audit.js');
+        await logAudit({
+          workshopId: req.workshopId || DEFAULT_WORKSHOP_ID,
+          dealershipId: req.dealershipId || req.workshopId || DEFAULT_WORKSHOP_ID,
+          departmentCode: req.departmentCode || req.membership?.departmentCode || 'DEP-ACC',
+          actorId: req.user?.id || null,
+          action: 'ACCESS_DENIED',
+          entityType: resource,
+          entityId: req.params?.id || null,
+          afterState: { reason: msg, attemptedAction: action, resource },
+          metadata: {
+            reason: msg,
+            attemptedAction: action,
+            resource,
+            role: req.membership?.roleCode || req.membership?.role,
+            userEmail: req.user?.email,
+            path: req.originalUrl,
+            method: req.method,
+          },
+          ipAddress: req.ip || req.connection?.remoteAddress,
+        });
+      } catch (auditErr) {
+        console.error('[AUDIT] Failed to log access denial:', auditErr.message);
+      }
+      return next(new ForbiddenError(msg));
+    };
+
     if (!req.membership) {
-      return next(new ForbiddenError('No active membership for this workshop'));
+      return handleDenied('No active membership for this workshop');
     }
+
+    const roleCode = (req.membership.roleCode || req.membership.role || '').toLowerCase();
+
+    // Accounts Manager cannot change operational records (customers, bookings, work orders)
+    if (roleCode === 'accounts_manager') {
+      if (['customers', 'bookings', 'work_orders'].includes(resource)) {
+        if (action === 'view') {
+          return next();
+        }
+        return handleDenied(`Role 'accounts_manager' is strictly forbidden from modifying operational record '${resource}'`);
+      }
+      if (['invoices', 'expenses', 'payments', 'reports', 'approvals', 'activity', 'documents', 'vehicles'].includes(resource)) {
+        return next();
+      }
+    }
+
     // Platform Super Admin is for platform oversight, not arbitrary tenant operational manipulation without tenant assignment
     if (req.membership.isPlatformAdmin) {
       return next();
@@ -177,12 +229,12 @@ export function requirePermission(resource, action = 'view') {
       if (resActions && resActions[action] === true) {
         return next();
       }
-      return next(new ForbiddenError(`Permission denied: Requires '${action}' on '${resource}'`));
+      return handleDenied(`Permission denied: Requires '${action}' on '${resource}'`);
     }
     // Fallback check against legacy permissions array
     if (req.membership.permissions && (req.membership.permissions.includes('*') || req.membership.permissions.includes(resource) || req.membership.permissions.includes(`${resource}:${action}`))) {
       return next();
     }
-    return next(new ForbiddenError(`Permission denied: Requires '${action}' on '${resource}'`));
+    return handleDenied(`Permission denied: Requires '${action}' on '${resource}'`);
   };
 }

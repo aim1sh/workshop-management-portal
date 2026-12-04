@@ -1,19 +1,52 @@
+export type BookingTimelineEvent = {
+  id?: string
+  fromStatus?: string | null
+  toStatus: string
+  changedBy?: string
+  notes?: string
+  changedAt: string
+}
+
 export type Booking = {
   id: string
+  dbId?: string
+  customerId?: string
   customer: string
   phone: string
+  email?: string
+  vehicleId?: string
   vehicle: string
   plate: string
+  year?: number | string
+  make?: string
+  model?: string
+  serviceId?: string
   service: string
+  servicePrice?: number | string
+  serviceDescription?: string
   time: string
   date?: string
+  scheduledAt?: string
+  durationMinutes?: number
   technician: string
+  technicianId?: string
   status: string
   source: string
+  internalNotes?: string
+  customerComplaint?: string
+  createdAt?: string
+  updatedAt?: string
+  workOrderId?: string
+  workOrderReference?: string
+  invoiceReference?: string
+  invoiceAmount?: number | string
+  paymentStatus?: string
+  timeline?: BookingTimelineEvent[]
 }
 
 export type Job = {
   id: string
+  jobReference?: string
   customer: string
   vehicle: string
   plate: string
@@ -106,9 +139,14 @@ export const directories: Record<
     columns: [
       "Invoice",
       "Customer",
+      "Phone",
+      "Workshop",
       "Work order",
-      "Issued",
+      "Quantity",
       "Amount",
+      "Total",
+      "Issued",
+      "Due date",
       "Status",
     ],
     action: "New Invoice",
@@ -185,7 +223,7 @@ export const directories: Record<
       "Reference",
       "Description",
       "Category",
-      "Date",
+      "Issue Date",
       "Amount",
       "Status",
     ],

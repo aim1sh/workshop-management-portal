@@ -27,81 +27,207 @@ function formatBooking(row) {
     id: row.ref_id || row.id,
     dbId: row.id,
     customer: row.customer_name,
+    customerId: row.customer_id,
     phone: row.customer_phone || '',
+    email: row.customer_email || '',
     vehicle: row.vehicle_name,
+    vehicleId: row.vehicle_id,
+    year: row.vehicle_year || '',
+    make: row.vehicle_make || '',
+    model: row.vehicle_model || '',
     plate: row.registration,
     service: row.service_name,
+    serviceId: row.service_id,
+    serviceDescription: row.service_description || '',
+    servicePrice: row.service_price ? parseFloat(row.service_price) : 0,
     time: row.custom_time || time,
     date: row.custom_date || date,
+    scheduledAt: row.scheduled_at,
+    durationMinutes: row.duration_minutes || 60,
     technician: row.technician_name || 'Unassigned',
     technicianId: row.technician_id,
     status: statusMap[row.status] || row.status,
     rawStatus: row.status,
-    source: row.source === 'portal' ? 'Portal' : 'Manual',
+    source: row.source === 'portal' || row.source === 'PitPerks' ? 'Portal' : 'Manual',
     notes: row.customer_notes || '',
+    internalNotes: row.internal_notes || '',
+    customerComplaint: row.customer_complaint || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    workOrderId: row.work_order_id || null,
+    workOrderReference: row.work_order_reference || null,
+    invoiceReference: row.invoice_reference || null,
+    invoiceAmount: row.invoice_amount ? parseFloat(row.invoice_amount) : null,
+    paymentStatus: row.payment_status || null,
   };
 }
+
+const BOOKINGS_BASE_CTE = `
+  WITH numbered_bookings AS (
+    SELECT 
+      b.id,
+      b.workshop_id,
+      b.scheduled_at,
+      b.duration_minutes,
+      b.status,
+      b.source,
+      b.service_name,
+      b.customer_notes,
+      b.internal_notes,
+      b.created_at,
+      b.updated_at,
+      c.id as customer_id,
+      c.full_name as customer_name,
+      c.phone as customer_phone,
+      c.email as customer_email,
+      v.id as vehicle_id,
+      CONCAT(v.year, ' ', v.make, ' ', v.model) as vehicle_name,
+      v.registration,
+      v.year as vehicle_year,
+      v.make as vehicle_make,
+      v.model as vehicle_model,
+      u.id as technician_id,
+      u.full_name as technician_name,
+      s.id as service_id,
+      s.description as service_description,
+      s.base_price as service_price,
+      wo.id as work_order_id,
+      wo.job_reference as work_order_reference,
+      wo.customer_complaint as customer_complaint,
+      inv.reference as invoice_reference,
+      inv.total as invoice_amount,
+      inv.amount_paid as invoice_amount_paid,
+      CASE 
+        WHEN inv.id IS NULL THEN NULL
+        WHEN inv.amount_paid >= inv.total AND inv.total > 0 THEN 'Paid'
+        WHEN inv.amount_paid > 0 THEN 'Partially Paid'
+        WHEN inv.status = 'paid' THEN 'Paid'
+        ELSE 'Unpaid'
+      END as payment_status,
+      TO_CHAR(b.scheduled_at AT TIME ZONE 'Asia/Karachi', 'HH24:MI') as time_str,
+      TO_CHAR(b.scheduled_at AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') as date_str,
+      'BK-' || (1047 + ROW_NUMBER() OVER (PARTITION BY b.workshop_id ORDER BY b.created_at ASC, b.id ASC)) as ref_id
+    FROM bookings b
+    JOIN customers c ON c.id = b.customer_id
+    JOIN vehicles v ON v.id = b.vehicle_id
+    LEFT JOIN services s ON s.id = b.service_id
+    LEFT JOIN users u ON u.id = b.technician_id
+    LEFT JOIN work_orders wo ON wo.booking_id = b.id
+    LEFT JOIN invoices inv ON inv.work_order_id = wo.id
+    WHERE b.workshop_id = $1
+  )
+`;
 
 // GET /api/bookings
 router.get('/', requirePermission('bookings', 'view'), async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
-    const { status, date, search } = req.query;
+    const { status, date, search, sort = 'created_at_desc' } = req.query;
 
     let sql = `
-      SELECT 
-        b.id,
-        b.scheduled_at,
-        b.duration_minutes,
-        b.status,
-        b.source,
-        b.service_name,
-        b.customer_notes,
-        c.id as customer_id,
-        c.full_name as customer_name,
-        c.phone as customer_phone,
-        v.id as vehicle_id,
-        CONCAT(v.year, ' ', v.make, ' ', v.model) as vehicle_name,
-        v.registration,
-        u.id as technician_id,
-        u.full_name as technician_name,
-        TO_CHAR(b.scheduled_at AT TIME ZONE 'Asia/Karachi', 'HH24:MI') as time_str,
-        TO_CHAR(b.scheduled_at AT TIME ZONE 'Asia/Karachi', 'YYYY-MM-DD') as date_str
-      FROM bookings b
-      JOIN customers c ON c.id = b.customer_id
-      JOIN vehicles v ON v.id = b.vehicle_id
-      LEFT JOIN users u ON u.id = b.technician_id
-      WHERE b.workshop_id = $1
+      ${BOOKINGS_BASE_CTE}
+      SELECT * FROM numbered_bookings
+      WHERE 1=1
     `;
     const params = [workshopId];
 
     if (status) {
       const dbStatus = status.toLowerCase().replace(/[\s-]/g, '_');
       params.push(dbStatus);
-      sql += ` AND b.status = $${params.length}`;
+      sql += ` AND status = $${params.length}`;
     }
 
     if (date) {
       params.push(date);
-      sql += ` AND b.scheduled_at::date = $${params.length}::date`;
+      sql += ` AND scheduled_at::date = $${params.length}::date`;
     }
 
     if (search) {
       params.push(`%${search}%`);
-      sql += ` AND (c.full_name ILIKE $${params.length} OR v.registration ILIKE $${params.length} OR b.service_name ILIKE $${params.length})`;
+      sql += ` AND (customer_name ILIKE $${params.length} OR registration ILIKE $${params.length} OR service_name ILIKE $${params.length} OR ref_id ILIKE $${params.length})`;
     }
 
-    sql += ` ORDER BY b.scheduled_at ASC`;
+    // Default newest created first
+    if (sort === 'scheduled_asc') {
+      sql += ` ORDER BY scheduled_at ASC, created_at DESC`;
+    } else if (sort === 'scheduled_desc') {
+      sql += ` ORDER BY scheduled_at DESC, created_at DESC`;
+    } else if (sort === 'created_at_asc') {
+      sql += ` ORDER BY created_at ASC, scheduled_at ASC`;
+    } else {
+      sql += ` ORDER BY created_at DESC, scheduled_at DESC`;
+    }
 
     const { rows } = await query(sql, params);
-    const items = rows.map((r, i) => {
-      const formatted = formatBooking(r);
-      // Give stable human readable ref id BK-1048...
-      formatted.id = `BK-${1048 + i}`;
-      return formatted;
-    });
+    const items = rows.map((r) => formatBooking(r));
 
     res.json({ total: items.length, items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/bookings/:id
+router.get('/:id', requirePermission('bookings', 'view'), async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const { id } = req.params;
+
+    const sql = `
+      ${BOOKINGS_BASE_CTE}
+      SELECT * FROM numbered_bookings
+      WHERE id::text = $2 OR ref_id = UPPER($2)
+    `;
+
+    const { rows } = await query(sql, [workshopId, id]);
+    if (rows.length === 0) {
+      throw new NotFoundError('Booking');
+    }
+
+    const booking = formatBooking(rows[0]);
+
+    // Fetch timeline from booking_status_history
+    const { rows: historyRows } = await query(
+      `SELECT h.id, h.from_status, h.to_status, h.notes, h.changed_at, u.full_name as changed_by_name
+       FROM booking_status_history h
+       LEFT JOIN users u ON u.id = h.changed_by
+       WHERE h.booking_id = $1
+       ORDER BY h.changed_at ASC`,
+      [booking.dbId]
+    );
+
+    const statusMap = {
+      pending: 'Pending',
+      confirmed: 'Confirmed',
+      checked_in: 'Checked In',
+      in_progress: 'In Progress',
+      completed: 'Completed',
+      cancelled: 'Cancelled',
+      no_show: 'No-show',
+    };
+
+    const timeline = historyRows.map((h) => ({
+      id: h.id,
+      fromStatus: statusMap[h.from_status] || h.from_status,
+      toStatus: statusMap[h.to_status] || h.to_status,
+      notes: h.notes,
+      changedAt: h.changed_at,
+      changedBy: h.changed_by_name || 'Staff',
+    }));
+
+    if (timeline.length === 0 && booking.createdAt) {
+      timeline.push({
+        id: 'init',
+        fromStatus: null,
+        toStatus: 'Pending',
+        notes: 'Initial booking created',
+        changedAt: booking.createdAt,
+        changedBy: 'System',
+      });
+    }
+
+    booking.timeline = timeline;
+    res.json(booking);
   } catch (err) {
     next(err);
   }
@@ -125,7 +251,7 @@ router.post('/', requirePermission('bookings', 'create'), async (req, res, next)
 
     // 1. Resolve technician user ID
     let technicianId = null;
-    if (technician) {
+    if (technician && technician !== 'Unassigned') {
       const { rows: techRows } = await query(
         `SELECT u.id FROM users u
          JOIN workshop_memberships m ON m.user_id = u.id AND m.workshop_id = $1
@@ -206,11 +332,12 @@ router.post('/', requirePermission('bookings', 'create'), async (req, res, next)
            service_name, scheduled_at, duration_minutes, status,
            source, customer_notes, created_by
          ) VALUES ($1, $2, $3, $4, $5, $6, 60, 'pending', 'manual', $7, $8)
-         RETURNING id`,
+         RETURNING id, created_at`,
         [workshopId, customerId, vehicleId, technicianId, serviceName, scheduledTimestamp, notes || null, actorId]
       );
 
       const bookingId = bookingRows[0].id;
+      const createdAt = bookingRows[0].created_at;
 
       // 6. Record history
       await client.query(
@@ -219,19 +346,32 @@ router.post('/', requirePermission('bookings', 'create'), async (req, res, next)
         [bookingId, actorId]
       );
 
+      const { rows: countRows } = await client.query(
+        `SELECT COUNT(*)::int as count FROM bookings WHERE workshop_id = $1`,
+        [workshopId]
+      );
+      const refId = `BK-${1047 + countRows[0].count}`;
+
       return {
-        id: `BK-${Math.floor(1050 + Math.random() * 100)}`,
+        id: refId,
         dbId: bookingId,
         customer,
+        customerId,
         phone: phone || '0300 0000000',
         vehicle: vehicle || 'Unknown Vehicle',
+        vehicleId,
         plate: plate.toUpperCase(),
         service: serviceName,
         time: bookingTime,
         date: bookingDate,
-        technician: technician || 'Ali Raza',
+        technician: technician || 'Unassigned',
+        technicianId,
         status: 'Pending',
+        rawStatus: 'pending',
         source: 'Manual',
+        notes: notes || '',
+        createdAt,
+        scheduledAt: scheduledTimestamp,
       };
     });
 
@@ -249,40 +389,185 @@ router.patch('/:id', requirePermission('bookings', 'edit'), async (req, res, nex
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
     const { id } = req.params;
-    const { status, technician, time, date } = req.body;
+    const { status, technician, time, date, internalNotes, internal_notes, customerNotes, customer_notes } = req.body;
 
-    // Check if ID is UUID or ref format BK-xxx
-    let findQuery = 'SELECT id, status FROM bookings WHERE workshop_id = $1 AND id::text = $2';
-    if (!id.includes('-') || id.startsWith('BK-')) {
-      // Find by matching recent bookings
-      const { rows: all } = await query(
-        `SELECT id, status FROM bookings WHERE workshop_id = $1 ORDER BY scheduled_at ASC`,
-        [workshopId]
-      );
-      if (all.length === 0) throw new NotFoundError('Booking');
-      const idx = parseInt(id.replace(/\D/g, ''), 10) - 1048;
-      const target = all[idx >= 0 && idx < all.length ? idx : 0];
-      req.params.realId = target.id;
-    } else {
-      req.params.realId = id;
+    const findSql = `
+      ${BOOKINGS_BASE_CTE}
+      SELECT * FROM numbered_bookings
+      WHERE id::text = $2 OR ref_id = UPPER($2)
+    `;
+    const { rows: found } = await query(findSql, [workshopId, id]);
+    if (found.length === 0) {
+      throw new NotFoundError('Booking');
     }
+    const target = found[0];
+    const realId = target.id;
 
-    const realId = req.params.realId;
-
+    // 1. Status Transition with Business Logic validation
     if (status) {
       const dbStatus = status.toLowerCase().replace(/[\s-]/g, '_');
+      const validStatuses = ['pending', 'confirmed', 'checked_in', 'in_progress', 'completed', 'cancelled', 'no_show'];
+      if (!validStatuses.includes(dbStatus)) {
+        throw new ValidationError(`Invalid booking status: ${status}`);
+      }
+
+      const currentStatus = target.status;
+      if (currentStatus === 'completed' && dbStatus === 'pending') {
+        throw new BusinessRuleError('A completed booking cannot be reverted to pending.');
+      }
+      if (currentStatus === 'cancelled' && (dbStatus === 'in_progress' || dbStatus === 'completed')) {
+        throw new BusinessRuleError('A cancelled booking cannot be directly marked as in progress or completed.');
+      }
+
+      if (currentStatus !== dbStatus) {
+        await query(
+          `UPDATE bookings SET status = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+          [dbStatus, realId, workshopId]
+        );
+        await query(
+          `INSERT INTO booking_status_history (booking_id, from_status, to_status, changed_by, notes)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [realId, currentStatus, dbStatus, actorId, req.body.statusNotes || `Status updated to ${status}`]
+        );
+      }
+    }
+
+    // 2. Reassign technician
+    if (technician !== undefined) {
+      let newTechId = null;
+      let newTechName = 'Unassigned';
+      if (technician && technician !== 'Unassigned') {
+        const { rows: techRows } = await query(
+          `SELECT u.id, u.full_name FROM users u
+           JOIN workshop_memberships m ON m.user_id = u.id AND m.workshop_id = $1
+           WHERE u.full_name ILIKE $2 OR u.id::text = $2 LIMIT 1`,
+          [workshopId, technician]
+        );
+        if (techRows.length > 0) {
+          newTechId = techRows[0].id;
+          newTechName = techRows[0].full_name;
+
+          // Conflict check (45 min)
+          const targetSched = target.scheduled_at;
+          const { rows: conflicts } = await query(
+            `SELECT id FROM bookings
+             WHERE workshop_id = $1
+               AND technician_id = $2
+               AND id != $3
+               AND status NOT IN ('cancelled', 'no_show')
+               AND ABS(EXTRACT(EPOCH FROM (scheduled_at - $4::timestamptz))) < 45 * 60`,
+            [workshopId, newTechId, realId, targetSched]
+          );
+          if (conflicts.length > 0) {
+            throw new BusinessRuleError(`Scheduling conflict: ${newTechName} already has an active booking within 45 minutes.`);
+          }
+        }
+      }
+
+      if (target.technician_id !== newTechId) {
+        await query(
+          `UPDATE bookings SET technician_id = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+          [newTechId, realId, workshopId]
+        );
+        await query(
+          `INSERT INTO booking_status_history (booking_id, to_status, changed_by, notes)
+           VALUES ($1, $2, $3, $4)`,
+          [realId, target.status, actorId, `Technician assigned to ${newTechName}`]
+        );
+      }
+    }
+
+    // 3. Reschedule Appointment Date / Time
+    if (date || time) {
+      const dt = new Date(target.scheduled_at);
+      const currDate = dt.toISOString().split('T')[0];
+      const currTime = dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+      const newDate = date || currDate;
+      const newTime = time || currTime;
+      const newSchedTimestamp = `${newDate}T${newTime}:00+05:00`;
+
+      // Check conflict if technician assigned
+      const techId = target.technician_id;
+      if (techId) {
+        const { rows: conflicts } = await query(
+          `SELECT id FROM bookings
+           WHERE workshop_id = $1
+             AND technician_id = $2
+             AND id != $3
+             AND status NOT IN ('cancelled', 'no_show')
+             AND ABS(EXTRACT(EPOCH FROM (scheduled_at - $4::timestamptz))) < 45 * 60`,
+          [workshopId, techId, realId, newSchedTimestamp]
+        );
+        if (conflicts.length > 0) {
+          throw new BusinessRuleError('Scheduling conflict: technician already has an active booking within 45 minutes.');
+        }
+      }
+
       await query(
-        `UPDATE bookings SET status = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
-        [dbStatus, realId, workshopId]
+        `UPDATE bookings SET scheduled_at = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+        [newSchedTimestamp, realId, workshopId]
       );
       await query(
         `INSERT INTO booking_status_history (booking_id, to_status, changed_by, notes)
          VALUES ($1, $2, $3, $4)`,
-        [realId, dbStatus, actorId, `Status updated to ${status}`]
+        [realId, target.status, actorId, `Rescheduled to ${newDate} at ${newTime}`]
       );
     }
 
-    res.json({ success: true, id, status });
+    // 4. Update internal / customer notes
+    const inNotes = internalNotes !== undefined ? internalNotes : internal_notes;
+    if (inNotes !== undefined) {
+      await query(
+        `UPDATE bookings SET internal_notes = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+        [inNotes, realId, workshopId]
+      );
+    }
+    const custNotes = customerNotes !== undefined ? customerNotes : customer_notes;
+    if (custNotes !== undefined) {
+      await query(
+        `UPDATE bookings SET customer_notes = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+        [custNotes, realId, workshopId]
+      );
+    }
+
+    // Return the updated booking with timeline
+    const { rows: updatedRows } = await query(findSql, [workshopId, realId]);
+    const updated = formatBooking(updatedRows[0]);
+
+    const { rows: historyRows } = await query(
+      `SELECT h.id, h.from_status, h.to_status, h.notes, h.changed_at, u.full_name as changed_by_name
+       FROM booking_status_history h
+       LEFT JOIN users u ON u.id = h.changed_by
+       WHERE h.booking_id = $1
+       ORDER BY h.changed_at ASC`,
+      [realId]
+    );
+
+    const statusMap = {
+      pending: 'Pending',
+      confirmed: 'Confirmed',
+      checked_in: 'Checked In',
+      in_progress: 'In Progress',
+      completed: 'Completed',
+      cancelled: 'Cancelled',
+      no_show: 'No-show',
+    };
+
+    updated.timeline = historyRows.map((h) => ({
+      id: h.id,
+      fromStatus: statusMap[h.from_status] || h.from_status,
+      toStatus: statusMap[h.to_status] || h.to_status,
+      notes: h.notes,
+      changedAt: h.changed_at,
+      changedBy: h.changed_by_name || 'Staff',
+    }));
+
+    await logAudit(workshopId, actorId, 'UPDATE_BOOKING', 'booking', realId, {
+      id: updated.id,
+      status: updated.status,
+    });
+
+    res.json({ success: true, booking: updated });
   } catch (err) {
     next(err);
   }

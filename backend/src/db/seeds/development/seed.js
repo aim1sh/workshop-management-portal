@@ -75,8 +75,8 @@ const IDS = {
   offer_2:    '00000000-0000-0000-0000-0000000000b1',
 };
 
-async function seed() {
-  const pool = getSeedPool();
+async function seed(externalPool = null) {
+  const pool = externalPool || getSeedPool();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -87,11 +87,19 @@ async function seed() {
 
     // 1. Workshop
     await client.query(`
-      INSERT INTO workshops (id, name, address, city, phone, email, timezone, currency_code, operating_hours)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-      ON CONFLICT (id) DO NOTHING
+      INSERT INTO workshops (id, name, address, city, phone, email, timezone, currency_code, operating_hours, dealership_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'00000000-0000-0000-0000-000000000001')
+      ON CONFLICT (id) DO UPDATE SET dealership_id = EXCLUDED.dealership_id
+      WHERE workshops.dealership_id IS NULL
     `, [IDS.workshop,'AutoCare Workshop','24 Main Boulevard, Gulberg III','Lahore',
         '042 35761234','hello@autocare.example','Asia/Karachi','PKR','09:00 - 18:00 (Mon - Sat)']);
+
+    // Link inventory_locations to default workshop if unlinked
+    await client.query(`
+      UPDATE inventory_locations
+      SET workshop_id = $1
+      WHERE workshop_id IS NULL AND dealership_id = '00000000-0000-0000-0000-000000000001';
+    `, [IDS.workshop]);
 
     // 2. Users
     const users = [
@@ -116,12 +124,14 @@ async function seed() {
     ];
     for (const [userId, role, roleId, deptCode] of memberships) {
       await client.query(`
-        INSERT INTO workshop_memberships (workshop_id, user_id, role, role_id, department_code, joined_at)
-        VALUES ($1, $2, $3, $4, $5, NOW())
-        ON CONFLICT (workshop_id, user_id) DO UPDATE
+        INSERT INTO workshop_memberships (workshop_id, user_id, role, role_id, department_code, permissions, joined_at)
+        VALUES ($1, $2, $3, $4, $5, CASE WHEN $3 IN ('owner', 'director') THEN '{"*"}'::text[] ELSE '{}'::text[] END, NOW())
+        ON CONFLICT (workshop_id, user_id) DO UPDATE 
         SET role = EXCLUDED.role,
             role_id = EXCLUDED.role_id,
-            department_code = EXCLUDED.department_code
+            department_code = EXCLUDED.department_code,
+            permissions = EXCLUDED.permissions
+>>>>>>> upstream/main
       `, [IDS.workshop, userId, role, roleId, deptCode]);
     }
 
@@ -238,9 +248,9 @@ async function seed() {
     ];
     for (const [id,ref,cid,woid,total,status,issued_at] of invoices) {
       await client.query(`
-        INSERT INTO invoices (id,workshop_id,work_order_id,customer_id,reference,status,total,subtotal,issued_at,created_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9) ON CONFLICT (id) DO NOTHING
-      `, [id,IDS.workshop,woid,cid,ref,status,total,issued_at,IDS.owner]);
+        INSERT INTO invoices (id,workshop_id,work_order_id,customer_id,reference,status,total,subtotal,issued_at,created_by,amount_paid)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10) ON CONFLICT (id) DO NOTHING
+      `, [id,IDS.workshop,woid,cid,ref,status,total,issued_at,IDS.owner,ref === 'INV-3021' ? 8500 : 0]);
     }
 
     // 12. Payment (PAY-501: PKR 8500 for INV-3021)
@@ -248,12 +258,6 @@ async function seed() {
       INSERT INTO payments (id,workshop_id,invoice_id,amount,payment_method,reference_num,idempotency_key,recorded_by,paid_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING
     `, [IDS.pay_501,IDS.workshop,IDS.inv_3021,8500,'cash','PAY-501','seed-pay-501',IDS.owner,'2024-10-24T09:00:00+05:00']);
-
-    // Update invoice amount_paid
-    await client.query(
-      `UPDATE invoices SET amount_paid = 8500 WHERE id = $1`,
-      [IDS.inv_3021]
-    );
 
     // 13. Suppliers
     await client.query(`
@@ -274,8 +278,15 @@ async function seed() {
     ];
     for (const [id,name,sku,on_hand,reserved,reorder,cost,sup] of parts) {
       await client.query(`
-        INSERT INTO parts (id,workshop_id,supplier_id,name,sku,qty_on_hand,qty_reserved,reorder_at,unit_cost,selling_price)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9) ON CONFLICT (id) DO NOTHING
+        WITH added AS (
+          INSERT INTO parts (id,workshop_id,supplier_id,name,sku,qty_on_hand,qty_reserved,reorder_at,unit_cost,selling_price,dealership_id)
+          SELECT $1,w.id,$3,$4,$5,$6,$7,$8,$9,$9,w.dealership_id FROM workshops w WHERE w.id = $2
+          ON CONFLICT (id) DO NOTHING RETURNING *
+        )
+        INSERT INTO part_location_stocks (dealership_id, part_id, location_id, qty_on_hand, qty_reserved, unit_cost)
+        SELECT p.dealership_id, p.id, l.id, p.qty_on_hand, p.qty_reserved, p.unit_cost
+        FROM added p JOIN inventory_locations l ON l.dealership_id = p.dealership_id AND l.code = 'LOC-MAIN'
+        ON CONFLICT (part_id, location_id) DO NOTHING
       `, [id,IDS.workshop,sup,name,sku,on_hand,reserved,reorder,cost]);
     }
 
@@ -320,7 +331,9 @@ async function seed() {
     throw err;
   } finally {
     client.release();
-    await pool.end();
+    if (!externalPool && pool.end) {
+      await pool.end();
+    }
   }
 }
 

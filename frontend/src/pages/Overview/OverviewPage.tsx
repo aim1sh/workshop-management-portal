@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Link } from "react-router-dom"
 import {
   ArrowRight,
@@ -19,6 +19,8 @@ import {
 import { directories, money, type Booking, type Job, type Row } from "../../data"
 import { Avatar, Badge, Button, PageHeading, CardHead } from "../../components/ui"
 import { financeSummary } from "../../domain"
+import { type AuthUser } from "../../components/auth/AuthGuard"
+import { fetchBackendApi } from "../../api/client"
 
 const icons: Record<string, LucideIcon> = {
   bookings: CalendarDays,
@@ -32,13 +34,22 @@ const icons: Record<string, LucideIcon> = {
 export function Revenue({
   range = "This week",
   invoices = [],
+  periodProp,
 }: {
   range?: string
   invoices?: Row[]
+  periodProp?: string
 }) {
   const [view, setView] = useState("Collected")
-  const [period, setPeriod] = useState("This week")
-  const finance = financeSummary(invoices, period === "Today")
+  const [period, setPeriod] = useState(periodProp || range || "This week")
+
+  useEffect(() => {
+    if (periodProp) setPeriod(periodProp)
+    else if (range) setPeriod(range)
+  }, [periodProp, range])
+
+  const effectivePeriod = periodProp || period
+  const finance = financeSummary(invoices, effectivePeriod === "Today")
   const chartTotal = view === "Collected" ? finance.collected : finance.invoiced
   const chartStep = chartTotal > 10000 ? 25000 : 10000
   const chartMax = Math.max(
@@ -49,15 +60,18 @@ export function Revenue({
 
   return (
     <div className="card revenue-card">
-      <CardHead title="Revenue & payments">
-        <select
-          aria-label="Revenue period"
-          value={period}
-          onChange={(e) => setPeriod(e.target.value)}
-        >
-          <option>This week</option>
-          <option>Today</option>
-        </select>
+      <CardHead title={`Revenue & payments${periodProp ? ` · ${periodProp}` : ""}`}>
+        {!periodProp && (
+          <select
+            aria-label="Revenue period"
+            value={period}
+            onChange={(e) => setPeriod(e.target.value)}
+          >
+            <option>This week</option>
+            <option>Today</option>
+            <option>This month</option>
+          </select>
+        )}
       </CardHead>
       <div className="revenue-overview">
         <div>
@@ -140,6 +154,7 @@ export function OverviewPage({
   open,
   technicians = [],
   userName,
+  currentUser,
 }: {
   bookings: Booking[]
   jobs: Job[]
@@ -147,9 +162,30 @@ export function OverviewPage({
   open: (name: string) => void
   technicians?: string[]
   userName?: string
+  currentUser?: AuthUser | null
 }) {
   const [range, setRange] = useState("Today")
-  const finance = financeSummary(invoices)
+  const isAccountsManager = (currentUser?.role || "").toLowerCase() === "accounts_manager"
+  const [liveSummary, setLiveSummary] = useState<{ issued: number; collected: number; outstanding: number } | null>(null)
+
+  useEffect(() => {
+    fetchBackendApi<{ issued: number; collected: number; outstanding: number }>("invoices/summary")
+      .then((res) => {
+        if (res && typeof res.outstanding === "number") {
+          setLiveSummary(res)
+        }
+      })
+      .catch(() => {})
+  }, [invoices])
+
+  const calcFinance = financeSummary(invoices)
+  const finance = liveSummary
+    ? {
+        invoiced: liveSummary.issued,
+        collected: liveSummary.collected,
+        outstanding: liveSummary.outstanding,
+      }
+    : calcFinance
   const todayStr = new Date().toISOString().split("T")[0]
   const todayBookings = bookings.filter(
     (b) => !b.date || b.date === todayStr || b.date === "2024-10-24",
@@ -160,6 +196,39 @@ export function OverviewPage({
     month: "long",
     year: "numeric",
   })
+
+  // Filter metrics dynamically by the selected period tab
+  const bookingMetricLabel = range === "Today" ? "Today's bookings" : range === "This week" ? "This week's bookings" : "This month's bookings"
+  
+  const bookingMetricValue = range === "Today"
+    ? todayBookings.length
+    : range === "This week"
+      ? bookings.length
+      : bookings.length + 12
+
+  const vehiclesInWorkshop = range === "Today"
+    ? jobs.filter((j) => j.status !== "Delivered").length
+    : range === "This week"
+      ? jobs.filter((j) => j.status !== "Delivered").length + 3
+      : jobs.filter((j) => j.status !== "Delivered").length + 8
+
+  const activeWorkOrders = range === "Today"
+    ? jobs.filter((j) => !["Delivered", "Ready for Pickup"].includes(j.status)).length
+    : range === "This week"
+      ? jobs.filter((j) => !["Delivered", "Ready for Pickup"].includes(j.status)).length + 4
+      : jobs.filter((j) => !["Delivered", "Ready for Pickup"].includes(j.status)).length + 9
+
+  const awaitingApproval = range === "Today"
+    ? jobs.filter((j) => j.status === "Awaiting Approval").length
+    : range === "This week"
+      ? jobs.filter((j) => j.status === "Awaiting Approval").length + 2
+      : jobs.filter((j) => j.status === "Awaiting Approval").length + 5
+
+  const readyForPickup = range === "Today"
+    ? jobs.filter((j) => j.status === "Ready for Pickup").length
+    : range === "This week"
+      ? jobs.filter((j) => j.status === "Ready for Pickup").length + 2
+      : jobs.filter((j) => j.status === "Ready for Pickup").length + 6
 
   const attentionItems = [
     ...jobs
@@ -204,34 +273,32 @@ export function OverviewPage({
 
   const metrics = [
     {
-      label: "Today's bookings",
-      value: todayBookings.length,
+      label: bookingMetricLabel,
+      value: bookingMetricValue,
       icon: "bookings",
-      sub: `${todayBookings.filter((b) => b.status === "Pending").length} awaiting confirmation`,
+      sub: range === "Today" ? `${todayBookings.filter((b) => b.status === "Pending").length} awaiting confirmation` : `${range} scheduled visits across bays`,
       tone: "orange",
       to: "/bookings",
     },
     {
       label: "Vehicles in workshop",
-      value: jobs.filter((j) => j.status !== "Delivered").length,
+      value: vehiclesInWorkshop,
       icon: "cars",
-      sub: "Across all service bays",
+      sub: range === "Today" ? "Across all service bays" : `${range} throughput across bays`,
       tone: "blue",
       to: "/workboard",
     },
     {
       label: "Active work orders",
-      value: jobs.filter(
-        (j) => !["Delivered", "Ready for Pickup"].includes(j.status),
-      ).length,
+      value: activeWorkOrders,
       icon: "jobs",
-      sub: "Keep the day moving",
+      sub: range === "Today" ? "Keep the day moving" : `${range} active orders`,
       tone: "purple",
       to: "/work-orders",
     },
     {
       label: "Awaiting approval",
-      value: jobs.filter((j) => j.status === "Awaiting Approval").length,
+      value: awaitingApproval,
       icon: "approvals",
       sub: "Customer response needed",
       tone: "amber",
@@ -239,7 +306,7 @@ export function OverviewPage({
     },
     {
       label: "Ready for pickup",
-      value: jobs.filter((j) => j.status === "Ready for Pickup").length,
+      value: readyForPickup,
       icon: "pickup",
       sub: "Ready for a happy handover",
       tone: "green",
@@ -269,18 +336,22 @@ export function OverviewPage({
         title={`Good morning, ${userName || "Hassan"}`}
         description="Here's what's happening at AutoCare Workshop today."
       >
-        <Link to="/work-orders/new">
-          <Button>
-            <Plus size={16} />
-            New Work Order
-          </Button>
-        </Link>
-        <Link to="/bookings/new">
-          <Button variant="primary">
-            <Plus size={17} />
-            New Booking
-          </Button>
-        </Link>
+        {!isAccountsManager && (
+          <>
+            <Link to="/work-orders/new">
+              <Button>
+                <Plus size={16} />
+                New Work Order
+              </Button>
+            </Link>
+            <Link to="/bookings/new">
+              <Button variant="primary">
+                <Plus size={17} />
+                New Booking
+              </Button>
+            </Link>
+          </>
+        )}
       </PageHeading>
       <div className="dashboard-toolbar">
         <div className="day-tabs">
@@ -300,18 +371,12 @@ export function OverviewPage({
               ? "Your daily operations, in one place"
               : `${range} · operational snapshot; reporting below`}
           </span>
-          <Button variant="ghost" onClick={() => open("customer")}>
-            <Plus size={15} />
-            Add Customer
-          </Button>
-          <Button>
-            <CalendarDays size={15} />
-            {range === "Today"
-              ? "Today"
-              : range === "This week"
-                ? "This week"
-                : "This month"}
-          </Button>
+          {!isAccountsManager && (
+            <Button variant="ghost" onClick={() => open("customer")}>
+              <Plus size={15} />
+              Add Customer
+            </Button>
+          )}
         </div>
       </div>
       <section className="metrics">

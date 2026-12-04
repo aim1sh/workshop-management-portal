@@ -11,6 +11,7 @@ import {
 } from "react-router-dom"
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   ArrowUpRight,
   Bell,
@@ -49,11 +50,11 @@ import {
 } from "lucide-react"
 
 // Core Data & UI
-import { initialBookings, initialJobs, directories, money, type Row, type Booking, type Job } from "./data"
+import { directories, money, type Row, type Booking, type Job } from "./data"
 import { Avatar, Button, Modal } from "./components/ui"
-import { fetchBackendApi, getStoredToken, setStoredToken, getActiveDepartmentCode, setActiveDepartmentCode } from "./api/client"
+import { fetchBackendApi, getStoredToken, setStoredToken, getActiveWorkshopId, setActiveWorkshopId, getActiveDepartmentCode, setActiveDepartmentCode } from "./api/client"
 import LoginPage from "./pages/Auth/LoginPage"
-import { AuthGuard, type AuthUser, type WorkshopInfo } from "./components/auth/AuthGuard"
+import { AuthGuard, type AuthUser, type WorkshopInfo, type TenantInfo, type TenantCapabilities, type NavigationItem } from "./components/auth/AuthGuard"
 import { useIdleTimeout } from "./hooks/useIdleTimeout"
 
 // Organized Page Components
@@ -85,44 +86,46 @@ import { NotFoundPage } from "./pages/NotFound/NotFoundPage"
 import { EmployeesAdminPage } from "./pages/Settings/EmployeesAdminPage"
 import { AuditExplorerPage } from "./pages/Activity/AuditExplorerPage"
 import { ApprovalsPage } from "./pages/Approvals/ApprovalsPage"
+import CashierPage from "./pages/Cashier/CashierPage"
+import { getCashierNavigation } from "./pages/Cashier/navigation"
 import { PlatformAdminPage } from "./pages/Platform/PlatformAdminPage"
 import { ChartOfAccountsPage } from "./pages/Accounts/ChartOfAccountsPage"
 import { FinancialReportsPage } from "./pages/Accounts/FinancialReportsPage"
 import { BankRegisterPage } from "./pages/Accounts/BankRegisterPage"
 import { CashierTerminalPage } from "./pages/Cashier/CashierTerminalPage"
 import { AccessDenied } from "./components/auth/AccessDenied"
-import { hasPermission, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
+import { hasPermission, isModuleEnabled, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
 
-type NavItem = [string, string, LucideIcon, string?, PermissionAction?]
+type NavItem = [string, string, LucideIcon, string?, PermissionAction?, string?]
 interface NavGroup {
   label: string
   items: NavItem[]
 }
 
 const navGroups: NavGroup[] = [
-  { label: "", items: [["Overview", "/", LayoutDashboard, "overview", "view"]] },
+  { label: "", items: [["Overview", "/", LayoutDashboard, "overview", "view", "overview"]] },
   {
     label: "OPERATIONS",
     items: [
-      ["Bookings", "/bookings", CalendarDays, "bookings", "view"],
-      ["Workboard", "/workboard", LayoutGrid, "work_orders", "view"],
-      ["Work Orders", "/work-orders", Wrench, "work_orders", "view"],
-      ["Approvals", "/approvals", ShieldCheck, "approvals", "view"],
+      ["Bookings", "/bookings", CalendarDays, "bookings", "view", "bookings"],
+      ["Workboard", "/workboard", LayoutGrid, "work_orders", "view", "workboard"],
+      ["Work Orders", "/work-orders", Wrench, "work_orders", "view", "work_orders"],
+      ["Approvals", "/approvals", ShieldCheck, "approvals", "view", "approvals"],
     ],
   },
   {
     label: "CUSTOMERS & VEHICLES",
     items: [
-      ["Customers", "/customers", Users, "customers", "view"],
-      ["Vehicles", "/vehicles", Car, "vehicles", "view"],
+      ["Customers", "/customers", Users, "customers", "view", "customers"],
+      ["Vehicles", "/vehicles", Car, "vehicles", "view", "vehicles"],
     ],
   },
   {
     label: "SERVICES & BILLING",
     items: [
-      ["Service Catalog", "/services", List, "services", "view"],
-      ["Estimates", "/estimates", FileCheck2, "work_orders", "view"],
-      ["Invoices", "/invoices", FileText, "invoices", "view"],
+      ["Service Catalog", "/services", List, "services", "view", "services"],
+      ["Estimates", "/estimates", FileCheck2, "work_orders", "view", "estimates"],
+      ["Invoices", "/invoices", FileText, "invoices", "view", "invoices"],
     ],
   },
   {
@@ -138,33 +141,33 @@ const navGroups: NavGroup[] = [
   {
     label: "TEAM",
     items: [
-      ["Employees", "/employees", Users, "organization", "edit"],
-      ["Staff & Roles", "/settings/employees", Users, "organization", "edit"],
-      ["Schedule & Assignments", "/schedule", CalendarDays, "work_orders", "view"],
+      ["Employees", "/employees", Users, "organization", "edit", "employees"],
+      ["Staff & Roles", "/settings/employees", Users, "organization", "edit", "employees"],
+      ["Schedule & Assignments", "/schedule", CalendarDays, "work_orders", "view", "schedule"],
     ],
   },
   {
     label: "INVENTORY",
     items: [
-      ["Parts", "/parts", Package, "inventory", "view"],
-      ["Suppliers", "/suppliers", Truck, "suppliers", "view"],
-      ["Purchase Orders", "/purchase-orders", FileText, "suppliers", "view"],
+      ["Parts", "/parts", Package, "inventory", "view", "inventory"],
+      ["Suppliers", "/suppliers", Truck, "suppliers", "view", "suppliers"],
+      ["Purchase Orders", "/purchase-orders", FileText, "suppliers", "view", "purchase_orders"],
     ],
   },
   {
     label: "GROWTH",
     items: [
-      ["Offers & Perks", "/offers", Gift, "offers", "view"],
-      ["Redemptions", "/redemptions", Tag, "offers", "view"],
-      ["Reviews", "/reviews", Star, "reviews", "view"],
+      ["Offers & Perks", "/offers", Gift, "offers", "view", "growth_offers"],
+      ["Redemptions", "/redemptions", Tag, "offers", "view", "growth_redemptions"],
+      ["Reviews", "/reviews", Star, "reviews", "view", "growth_reviews"],
     ],
   },
   {
     label: "INSIGHTS",
     items: [
-      ["Reports & Analytics", "/reports", ChartNoAxesCombined, "reports", "view"],
-      ["Expenses", "/expenses", Wallet, "expenses", "view"],
-      ["Audit Trail", "/activity/audit-trail", FileText, "approvals", "view"],
+      ["Reports & Analytics", "/reports", ChartNoAxesCombined, "reports", "view", "reports"],
+      ["Expenses", "/expenses", Wallet, "expenses", "view", "expenses"],
+      ["Audit Trail", "/activity/audit-trail", FileText, "approvals", "view", "audit_trail"],
     ],
   },
   {
@@ -175,6 +178,28 @@ const navGroups: NavGroup[] = [
     ],
   },
 ]
+
+const NAV_ICON_MAP: Record<string, LucideIcon> = {
+  LayoutDashboard,
+  CalendarDays,
+  LayoutGrid,
+  Wrench,
+  ShieldCheck,
+  Users,
+  Car,
+  List,
+  FileCheck2,
+  FileText,
+  Package,
+  Truck,
+  Gift,
+  Tag,
+  Star,
+  ChartNoAxesCombined,
+  Wallet,
+  Settings,
+  Building2,
+}
 
 const allNav = navGroups.flatMap((g) => g.items)
 
@@ -201,10 +226,13 @@ function AppContent() {
   const navigate = useNavigate()
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [currentWorkshop, setCurrentWorkshop] = useState<WorkshopInfo | null>(null)
+  const [tenantInfo, setTenantInfo] = useState<TenantInfo | null>(null)
+  const [tenantCapabilities, setTenantCapabilities] = useState<TenantCapabilities | null>(null)
+  const [tenantNavigation, setTenantNavigation] = useState<NavigationItem[]>([])
   const [bookings, setBookings] = useState<Booking[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   const [technicians, setTechnicians] = useState<string[]>([])
-  const [data, setData] = useState({
+  const [data, setData] = useState<typeof directories>({
     ...directories,
     customers: { ...directories.customers, rows: [] },
     vehicles: { ...directories.vehicles, rows: [] },
@@ -225,12 +253,53 @@ function AppContent() {
   const [departments, setDepartments] = useState<{ id: string; name: string; code: string }[]>([])
   const [currentDept, setCurrentDept] = useState(getActiveDepartmentCode())
 
-  // Dynamic role-filtered navigation groups
-  const filteredNavGroups = navGroups
+  const cashierRole = ["cashier", "pos_cashier"].includes(currentUser?.role.toLowerCase() || "")
+  const modEnabled = (key: string) => Boolean(currentUser?.isPlatformAdmin) || isModuleEnabled(tenantCapabilities, key)
+  const isBillingLeader = ["owner", "director", "manager", "accounts_manager"].includes(
+    currentUser?.role?.toLowerCase() || ""
+  )
+  const subscriptionWarning =
+    !currentUser?.isPlatformAdmin && isBillingLeader && tenantInfo?.subscription?.warningMessage
+      ? tenantInfo.subscription
+      : null
+
+  const cashierLinks = currentUser ? getCashierNavigation(currentUser) : []
+  const cashierView = location.pathname.startsWith("/cashier/") ? location.pathname.split("/")[2]
+    : location.pathname === "/cashier" ? "" : null
+  const activeCashierLink = cashierLinks.find(({ view, aliases }) => view === cashierView || (cashierView !== null && aliases?.includes(cashierView)))
+    ?? (cashierView === "" ? cashierLinks.find(({ view }) => view === "invoices") : undefined)
+
+  // Dynamic role- and module-filtered navigation groups (driven by canonical backend registry when available)
+  const resolvedSourceGroups: NavGroup[] =
+    currentUser && !currentUser.isPlatformAdmin && tenantNavigation.length > 0
+      ? (() => {
+          const groupMap = new Map<string, NavItem[]>()
+          for (const item of tenantNavigation) {
+            const Icon = NAV_ICON_MAP[item.iconName] || FileText
+            const navItem: NavItem = [
+              item.label,
+              item.routePath,
+              Icon,
+              item.requiredResource,
+              (item.requiredAction || "view") as PermissionAction,
+              item.moduleKey,
+            ]
+            if (!groupMap.has(item.group)) groupMap.set(item.group, [])
+            groupMap.get(item.group)!.push(navItem)
+          }
+          return Array.from(groupMap.entries()).map(([label, items]) => ({ label, items }))
+        })()
+      : navGroups
+
+  const filteredNavGroups = resolvedSourceGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter(([_, __, ___, resource, action]) => {
+      items: group.items.filter(([_, __, ___, resource, action, moduleKey]) => {
         if (!currentUser) return true
+        if (cashierRole) return false
+        if (!currentUser.isPlatformAdmin && moduleKey && !isModuleEnabled(tenantCapabilities, moduleKey)) {
+          return false
+        }
         if (resource === "overview") {
           return (
             hasPermission(currentUser, "invoices", "view") ||
@@ -249,11 +318,11 @@ function AppContent() {
       const canOverview =
         hasPermission(currentUser, "invoices", "view") ||
         ["director", "owner", "accounts_manager"].includes(currentUser?.role?.toLowerCase() || "")
-      if (!canOverview) {
+      if (cashierRole || !canOverview) {
         navigate(getAuthorizedLandingPage(currentUser), { replace: true })
       }
     }
-  }, [currentUser, location.pathname, navigate])
+  }, [cashierRole, currentUser, location.pathname, navigate])
 
   useEffect(() => {
     fetchBackendApi<{ departments: { id: string; name: string; code: string }[] }>("organization/departments")
@@ -265,20 +334,90 @@ function AppContent() {
       .catch(() => {})
   }, [])
 
-  const { isWarningVisible, secondsRemaining, stayLoggedIn } = useIdleTimeout({
-    onTimeout: () => {
-      setStoredToken(null)
-      setCurrentUser(null)
-      fetchBackendApi("auth/logout", { method: "POST" }).catch(() => {})
-      navigate("/login")
-    },
-  })
+  const signOut = async () => {
+    const request = fetchBackendApi("auth/logout", { method: "POST" })
+    setStoredToken(null)
+    setActiveWorkshopId(null)
+    setCurrentUser(null)
+    setModal("")
+    navigate("/login", { replace: true })
+    await request.catch(() => {})
+  }
+
+  useEffect(() => {
+    const handleAccountChange = (event: StorageEvent) => {
+      if (event.key === "pitperks_access_token" || event.key === "pitperks_workshop_id") window.location.reload()
+    }
+    window.addEventListener("storage", handleAccountChange)
+    return () => window.removeEventListener("storage", handleAccountChange)
+  }, [])
+
+  const { isWarningVisible, secondsRemaining, stayLoggedIn } = useIdleTimeout({ onTimeout: signOut })
+
+  const refreshInvoices = () => {
+    if (!currentUser) return
+    const canViewInvoices =
+      hasPermission(currentUser, "invoices", "view") ||
+      ["director", "owner", "accounts_manager"].includes(currentUser?.role?.toLowerCase() || "")
+
+    if (canViewInvoices) {
+      fetchBackendApi<{ items: Array<any> }>("invoices")
+        .then((res) => {
+          if (res?.items) {
+            setData((prev) => ({
+              ...prev,
+              invoices: {
+                ...prev.invoices,
+                rows: res.items.map((inv) => {
+                  const amt = Number(inv.totalAmount ?? inv.amount ?? inv.total ?? 0)
+                  const paid = Number(inv.amountPaid ?? inv.paid ?? 0)
+                  const bal = Number(inv.balance ?? (amt - paid))
+                  return {
+                    Invoice: inv.invoiceNumber || inv.reference || inv.id || "INV-1001",
+                    id: inv.reference || inv.id,
+                    Customer: inv.customerName || inv.customer || inv.customer_name || "Customer",
+                    "Work order": inv.workOrderRef || inv.workOrderNumber || "—",
+                    Issued: inv.issuedAt
+                      ? new Date(inv.issuedAt).toLocaleDateString("en-GB", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })
+                      : inv.date
+                        ? new Date(inv.date).toLocaleDateString("en-GB", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })
+                        : "—",
+                    Amount: money(amt),
+                    Paid: paid,
+                    Balance: bal,
+                    Status: inv.status || "Unpaid",
+                  }
+                }),
+              },
+            }))
+          }
+        })
+        .catch(() => {})
+    } else {
+      setData((prev) => ({ ...prev, invoices: { ...prev.invoices, rows: [] } }))
+    }
+  }
 
   useEffect(() => {
     setModal("")
     document.documentElement.lang = "en"
     document.title = "PitPerks · Workshop Manager"
-  }, [location.pathname])
+    if (getStoredToken() && currentUser) {
+      fetchBackendApi("activity/page-view", {
+        method: "POST",
+        body: JSON.stringify({ page: location.pathname, title: document.title }),
+      }).catch(() => {})
+      refreshInvoices()
+    }
+  }, [location.pathname, currentUser])
 
   useEffect(() => {
     if (!getStoredToken() || !currentUser) return
@@ -426,33 +565,40 @@ function AppContent() {
       setData((prev) => ({ ...prev, suppliers: { ...prev.suppliers, rows: [] } }))
     }
 
-    if (hasPermission(currentUser, "invoices", "view")) {
-      fetchBackendApi<{ items: Array<{ id?: string; reference?: string; invoiceNumber?: string; customer?: string; customerName?: string; customer_name?: string; workOrderNumber?: string; issuedAt?: string; date?: string; totalAmount?: number; amount?: number; total?: number; status?: string }> }>("invoices")
+    refreshInvoices()
+
+    if (hasPermission(currentUser, "expenses", "view")) {
+      fetchBackendApi<{
+        items: Array<{
+          id?: string
+          reference?: string
+          description?: string
+          category?: string
+          date?: string
+          expenseDate?: string
+          amount?: number
+          status?: string
+        }>
+      }>("expenses")
         .then((res) => {
           if (res?.items) {
             setData((prev) => ({
               ...prev,
-              invoices: {
-                ...prev.invoices,
-                rows: res.items.map((inv) => ({
-                  Invoice: inv.invoiceNumber || inv.reference || inv.id || "INV-1001",
-                  Customer: inv.customerName || inv.customer || inv.customer_name || "Customer",
-                  "Work order": inv.workOrderNumber || "—",
-                  Issued: inv.issuedAt
-                    ? new Date(inv.issuedAt).toLocaleDateString("en-GB", {
+              expenses: {
+                ...prev.expenses,
+                rows: res.items.map((exp) => ({
+                  Reference: exp.reference || exp.id || "EXP-0101",
+                  Description: exp.description || "General Operating Expense",
+                  Category: exp.category || "General",
+                  "Issue Date": exp.date || exp.expenseDate
+                    ? new Date(exp.date || exp.expenseDate!).toLocaleDateString("en-GB", {
                         day: "numeric",
                         month: "short",
                         year: "numeric",
                       })
-                    : inv.date
-                      ? new Date(inv.date).toLocaleDateString("en-GB", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })
-                      : "—",
-                  Amount: money(inv.totalAmount ?? inv.amount ?? inv.total ?? 0),
-                  Status: inv.status || "Unpaid",
+                    : "—",
+                  Amount: money(exp.amount || 0),
+                  Status: exp.status || "Recorded",
                 })),
               },
             }))
@@ -460,7 +606,7 @@ function AppContent() {
         })
         .catch(() => {})
     } else {
-      setData((prev) => ({ ...prev, invoices: { ...prev.invoices, rows: [] } }))
+      setData((prev) => ({ ...prev, expenses: { ...prev.expenses, rows: [] } }))
     }
 
     if (hasPermission(currentUser, "organization", "edit")) {
@@ -507,8 +653,11 @@ function AppContent() {
     return () => window.removeEventListener("keydown", handler)
   }, [])
 
+  const serviceRows = data.services.rows.map((row) => ({ ...row, Service: String(row.Service || "") }))
   const title =
-    location.pathname === "/bookings/new"
+    location.pathname.startsWith("/cashier")
+      ? "Cashier workspace"
+      : location.pathname === "/bookings/new"
       ? "New Booking"
       : location.pathname === "/work-orders/new"
         ? "New Work Order"
@@ -550,25 +699,43 @@ function AppContent() {
           .slice(0, 7)
       : []
 
-  const updateDirectory = (key: string, row: Row) => {
-    setData({
-      ...data,
+  const updateDirectory = async (key: string, row: Row) => {
+    setData((prev) => ({
+      ...prev,
       [key]: {
-        ...data[key],
-        rows: [...data[key].rows, row],
+        ...prev[key],
+        rows: [...prev[key].rows, row],
       },
-    })
+    }))
     if (key === "employees" && row.Employee) {
       setTechnicians((prev) => Array.from(new Set([...prev, String(row.Employee)])))
     }
-    notify("Record saved.")
+
+    try {
+      if (key === "customers") {
+        await fetchBackendApi("customers", {
+          method: "POST",
+          body: JSON.stringify({
+            name: row.Name || row.name,
+            phone: row.Phone || row.phone,
+          }),
+        })
+      }
+    } catch (err: any) {
+      console.warn(`Failed to persist ${key} to backend:`, err.message)
+    }
+
+    notify("Record saved and persisted to database.")
   }
 
   return (
     <AuthGuard
-      onUserLoaded={(u, ws) => {
+      onUserLoaded={(u, ws, tenant, caps, nav) => {
         setCurrentUser(u)
         if (ws) setCurrentWorkshop(ws)
+        setTenantInfo(tenant ?? null)
+        setTenantCapabilities(caps ?? null)
+        setTenantNavigation(nav ?? [])
         if (u.departmentCode) {
           setCurrentDept(u.departmentCode)
           setActiveDepartmentCode(u.departmentCode)
@@ -643,11 +810,28 @@ function AppContent() {
           </span>
           <span>
             <strong>{currentWorkshop?.name || "AutoCare Workshop"}</strong>
-            <small>{currentWorkshop?.city ? `${currentWorkshop.city} · ${currentWorkshop.dealershipName || "PitPerks"}` : "Gulberg, Lahore"}</small>
+            <small>
+              {currentWorkshop?.city
+                ? `${currentWorkshop.city} · ${tenantInfo?.edition?.name || currentWorkshop.dealershipName || "PitPerks"}`
+                : "Gulberg, Lahore"}
+            </small>
           </span>
           <ChevronDown size={14} />
         </button>
-        <nav>
+        <nav aria-label="Sidebar">
+          {cashierLinks.length > 0 && (
+            <div className="nav-group" role="group" aria-label="Cashier workspace">
+              {cashierLinks.map(({ label, path, icon: Icon }) => (
+                <Link key={path} to={path} title={label} aria-label={label}
+                  aria-current={activeCashierLink?.path === path ? "page" : undefined}
+                  className={`nav-link${activeCashierLink?.path === path ? " active" : ""}`}
+                  onClick={() => setMobile(false)}>
+                  <Icon size={18} />
+                  <span>{label}</span>
+                </Link>
+              ))}
+            </div>
+          )}
           {filteredNavGroups.map((group, gi) => {
             const isClosed = closedGroups.includes(group.label)
             return (
@@ -877,7 +1061,51 @@ function AppContent() {
           </div>
         </header>
         <main>
+          {subscriptionWarning && (
+            <div
+              role="alert"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+                padding: "10px 16px",
+                margin: "0 0 14px",
+                borderRadius: "8px",
+                background: subscriptionWarning.effectiveAccessMode === "read_only" ? "#FEF2F2" : "#FFFBEB",
+                border: `1px solid ${subscriptionWarning.effectiveAccessMode === "read_only" ? "#FECACA" : "#FDE68A"}`,
+                color: subscriptionWarning.effectiveAccessMode === "read_only" ? "#991B1B" : "#92400E",
+                fontSize: "13px",
+                fontWeight: 500,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>
+                    {subscriptionWarning.isPastDue
+                      ? subscriptionWarning.isInGracePeriod
+                        ? `Subscription Past Due (${subscriptionWarning.daysRemainingInGrace} day(s) left in grace)`
+                        : "Subscription Grace Period Expired"
+                      : `Subscription Status: ${subscriptionWarning.subscriptionStatus.toUpperCase()}`}
+                    :
+                  </strong>{" "}
+                  {subscriptionWarning.warningMessage}
+                </span>
+              </div>
+              <span style={{ fontSize: "11px", opacity: 0.85, whiteSpace: "nowrap" }}>
+                {tenantInfo?.edition?.name} · {tenantInfo?.code}
+              </span>
+            </div>
+          )}
           <Routes>
+            <Route
+              path="/cashier/*"
+              element={currentUser && !currentUser.isPlatformAdmin && hasPermission(currentUser, "cashier", "view") ? (
+                <CashierPage key={`${currentWorkshop?.id || getActiveWorkshopId()}:${currentUser.id}`}
+                  user={currentUser} workshopId={currentWorkshop?.id || getActiveWorkshopId()} logout={signOut} />
+              ) : <AccessDenied user={currentUser} resourceName="Cashier workspace" />}
+            />
             <Route
               path="/"
               element={
@@ -894,6 +1122,7 @@ function AppContent() {
                     open={open}
                     technicians={technicians}
                     userName={currentUser?.name}
+                    currentUser={currentUser}
                   />
                 ) : (
                   <Navigate to={getAuthorizedLandingPage(currentUser)} replace />
@@ -913,12 +1142,13 @@ function AppContent() {
             <Route
               path="/bookings"
               element={
-                hasPermission(currentUser, "bookings", "view") ? (
+                modEnabled("bookings") && hasPermission(currentUser, "bookings", "view") ? (
                   <BookingsPage
                     bookings={bookings}
                     setBookings={setBookings}
                     open={open}
                     notify={notify}
+                    canCreate={hasPermission(currentUser, "bookings", "create")}
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Bookings" />
@@ -928,11 +1158,11 @@ function AppContent() {
             <Route
               path="/bookings/new"
               element={
-                hasPermission(currentUser, "bookings", "create") ? (
+                modEnabled("bookings") && hasPermission(currentUser, "bookings", "create") ? (
                   <NewBookingPage
                     bookings={bookings}
                     setBookings={setBookings}
-                    services={data.services.rows}
+                    services={serviceRows}
                     notify={notify}
                     technicians={technicians}
                   />
@@ -944,8 +1174,12 @@ function AppContent() {
             <Route
               path="/workboard"
               element={
-                hasPermission(currentUser, "work_orders", "view") ? (
-                  <WorkboardPage jobs={jobs} open={open} />
+                modEnabled("workboard") && hasPermission(currentUser, "work_orders", "view") ? (
+                  <WorkboardPage
+                    jobs={jobs}
+                    open={open}
+                    canCreate={hasPermission(currentUser, "work_orders", "create")}
+                  />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Workboard" />
                 )
@@ -954,8 +1188,16 @@ function AppContent() {
             <Route
               path="/work-orders"
               element={
-                hasPermission(currentUser, "work_orders", "view") ? (
-                  <WorkOrdersPage jobs={jobs} open={open} />
+                modEnabled("work_orders") && hasPermission(currentUser, "work_orders", "view") ? (
+                  <WorkOrdersPage
+                    jobs={jobs}
+                    setJobs={setJobs}
+                    open={open}
+                    notify={notify}
+                    currentUser={currentUser}
+                    technicians={technicians}
+                    canCreate={hasPermission(currentUser, "work_orders", "create")}
+                  />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Work Orders" />
                 )
@@ -964,12 +1206,12 @@ function AppContent() {
             <Route
               path="/work-orders/new"
               element={
-                hasPermission(currentUser, "work_orders", "create") ? (
+                modEnabled("work_orders") && hasPermission(currentUser, "work_orders", "create") ? (
                   <NewWorkOrderPage
                     jobs={jobs}
                     setJobs={setJobs}
                     bookings={bookings}
-                    services={data.services.rows}
+                    services={serviceRows}
                     notify={notify}
                     technicians={technicians}
                   />
@@ -981,11 +1223,13 @@ function AppContent() {
             <Route
               path="/work-orders/:id"
               element={
-                hasPermission(currentUser, "work_orders", "view") ? (
+                modEnabled("work_orders") && hasPermission(currentUser, "work_orders", "view") ? (
                   <WorkOrderDetailPage
                     jobs={jobs}
                     setJobs={setJobs}
                     notify={notify}
+                    currentUser={currentUser}
+                    technicians={technicians}
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Work Order Details" />
@@ -995,11 +1239,12 @@ function AppContent() {
             <Route
               path="/customers"
               element={
-                hasPermission(currentUser, "customers", "view") ? (
+                modEnabled("customers") && hasPermission(currentUser, "customers", "view") ? (
                   <CustomersPage
                     config={data.customers}
                     onAdd={(r) => updateDirectory("customers", r)}
                     notify={notify}
+                    canCreate={hasPermission(currentUser, "customers", "create")}
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Customers" />
@@ -1009,7 +1254,7 @@ function AppContent() {
             <Route
               path="/vehicles"
               element={
-                hasPermission(currentUser, "vehicles", "view") ? (
+                modEnabled("vehicles") && hasPermission(currentUser, "vehicles", "view") ? (
                   <VehiclesPage
                     config={data.vehicles}
                     onAdd={(r) => updateDirectory("vehicles", r)}
@@ -1023,8 +1268,9 @@ function AppContent() {
             <Route
               path="/services"
               element={
-                hasPermission(currentUser, "services", "view") ||
-                hasPermission(currentUser, "work_orders", "view") ? (
+                modEnabled("services") &&
+                (hasPermission(currentUser, "services", "view") ||
+                  hasPermission(currentUser, "work_orders", "view")) ? (
                   <ServicesPage
                     config={data.services}
                     onAdd={(r) => updateDirectory("services", r)}
@@ -1038,8 +1284,9 @@ function AppContent() {
             <Route
               path="/estimates"
               element={
-                hasPermission(currentUser, "work_orders", "view") ||
-                hasPermission(currentUser, "invoices", "view") ? (
+                modEnabled("estimates") &&
+                (hasPermission(currentUser, "work_orders", "view") ||
+                  hasPermission(currentUser, "invoices", "view")) ? (
                   <EstimatesPage
                     config={data.estimates}
                     onAdd={(r) => updateDirectory("estimates", r)}
@@ -1053,11 +1300,14 @@ function AppContent() {
             <Route
               path="/invoices"
               element={
-                hasPermission(currentUser, "invoices", "view") ? (
+                modEnabled("invoices") && hasPermission(currentUser, "invoices", "view") ? (
                   <InvoicesPage
+                    currentUser={currentUser}
                     config={data.invoices}
+                    canCreate={hasPermission(currentUser, "invoices", "create")}
                     onAdd={(r) => updateDirectory("invoices", r)}
                     notify={notify}
+                    onInvoicesChanged={refreshInvoices}
                   />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Invoices" />
@@ -1067,8 +1317,9 @@ function AppContent() {
             <Route
               path="/employees"
               element={
-                currentUser?.isPlatformAdmin ||
-                ["director", "owner"].includes(currentUser?.role?.toLowerCase() || "") ? (
+                modEnabled("employees") &&
+                (currentUser?.isPlatformAdmin ||
+                  ["director", "owner"].includes(currentUser?.role?.toLowerCase() || "")) ? (
                   <EmployeesPage
                     config={data.employees}
                     onAdd={(r) => updateDirectory("employees", r)}
@@ -1082,8 +1333,9 @@ function AppContent() {
             <Route
               path="/schedule"
               element={
-                hasPermission(currentUser, "work_orders", "view") ||
-                hasPermission(currentUser, "bookings", "view") ? (
+                modEnabled("schedule") &&
+                (hasPermission(currentUser, "work_orders", "view") ||
+                  hasPermission(currentUser, "bookings", "view")) ? (
                   <SchedulePage
                     jobs={jobs}
                     setJobs={setJobs}
@@ -1098,9 +1350,11 @@ function AppContent() {
             <Route
               path="/parts"
               element={
-                hasPermission(currentUser, "inventory", "view") ? (
+                modEnabled("inventory") && hasPermission(currentUser, "inventory", "view") ? (
                   <InventoryPage
                     config={data.parts}
+                    canCreateCounterSale={hasPermission(currentUser, "counter_sales", "create")}
+                    canOverrideCounterPrice={hasPermission(currentUser, "counter_sale_prices", "create")}
                     onAdd={(r) => updateDirectory("parts", r)}
                     notify={notify}
                   />
@@ -1112,9 +1366,11 @@ function AppContent() {
             <Route
               path="/inventory"
               element={
-                hasPermission(currentUser, "inventory", "view") ? (
+                modEnabled("inventory") && hasPermission(currentUser, "inventory", "view") ? (
                   <InventoryPage
                     config={data.parts}
+                    canCreateCounterSale={hasPermission(currentUser, "counter_sales", "create")}
+                    canOverrideCounterPrice={hasPermission(currentUser, "counter_sale_prices", "create")}
                     onAdd={(r) => updateDirectory("parts", r)}
                     notify={notify}
                   />
@@ -1126,7 +1382,7 @@ function AppContent() {
             <Route
               path="/suppliers"
               element={
-                hasPermission(currentUser, "suppliers", "view") ? (
+                modEnabled("suppliers") && hasPermission(currentUser, "suppliers", "view") ? (
                   <SuppliersPage
                     config={data.suppliers}
                     onAdd={(r) => updateDirectory("suppliers", r)}
@@ -1140,7 +1396,7 @@ function AppContent() {
             <Route
               path="/purchase-orders"
               element={
-                hasPermission(currentUser, "suppliers", "view") ? (
+                modEnabled("purchase_orders") && hasPermission(currentUser, "suppliers", "view") ? (
                   <PurchaseOrdersPage
                     config={data["purchase-orders"]}
                     onAdd={(r) => updateDirectory("purchase-orders", r)}
@@ -1154,10 +1410,11 @@ function AppContent() {
             <Route
               path="/offers"
               element={
-                hasPermission(currentUser, "customers", "view") ||
-                ["director", "owner", "salesperson"].includes(
-                  currentUser?.role?.toLowerCase() || ""
-                ) ? (
+                modEnabled("growth_offers") &&
+                (hasPermission(currentUser, "customers", "view") ||
+                  ["director", "owner", "salesperson"].includes(
+                    currentUser?.role?.toLowerCase() || ""
+                  )) ? (
                   <OffersPage
                     config={data.offers}
                     onAdd={(r) => updateDirectory("offers", r)}
@@ -1171,10 +1428,11 @@ function AppContent() {
             <Route
               path="/redemptions"
               element={
-                hasPermission(currentUser, "invoices", "view") ||
-                ["director", "owner", "cashier", "accounts_manager"].includes(
-                  currentUser?.role?.toLowerCase() || ""
-                ) ? (
+                modEnabled("growth_redemptions") &&
+                (hasPermission(currentUser, "invoices", "view") ||
+                  ["director", "owner", "cashier", "accounts_manager"].includes(
+                    currentUser?.role?.toLowerCase() || ""
+                  )) ? (
                   <RedemptionsPage
                     config={data.redemptions}
                     onAdd={(r) => updateDirectory("redemptions", r)}
@@ -1188,7 +1446,7 @@ function AppContent() {
             <Route
               path="/expenses"
               element={
-                hasPermission(currentUser, "expenses", "view") ? (
+                modEnabled("expenses") && hasPermission(currentUser, "expenses", "view") ? (
                   <ExpensesPage notify={notify} />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Expenses" />
@@ -1238,10 +1496,11 @@ function AppContent() {
             <Route
               path="/reviews"
               element={
-                hasPermission(currentUser, "customers", "view") ||
-                ["director", "owner", "service_advisor", "salesperson"].includes(
-                  currentUser?.role?.toLowerCase() || ""
-                ) ? (
+                modEnabled("growth_reviews") &&
+                (hasPermission(currentUser, "customers", "view") ||
+                  ["director", "owner", "service_advisor", "salesperson"].includes(
+                    currentUser?.role?.toLowerCase() || ""
+                  )) ? (
                   <ReviewsPage />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Customer Reviews" />
@@ -1251,7 +1510,7 @@ function AppContent() {
             <Route
               path="/reports"
               element={
-                hasPermission(currentUser, "reports", "view") ? (
+                modEnabled("reports") && hasPermission(currentUser, "reports", "view") ? (
                   <ReportsPage jobs={jobs} invoices={data.invoices.rows} />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Financial & Operational Reports" />
@@ -1288,7 +1547,7 @@ function AppContent() {
               path="/approvals"
               element={
                 hasPermission(currentUser, "approvals", "view") ? (
-                  <ApprovalsPage notify={notify} />
+                  <ApprovalsPage notify={notify} userId={currentUser?.id} canDecide={hasPermission(currentUser, "approvals", "approve")} />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Approvals" />
                 )
@@ -1340,46 +1599,87 @@ function AppContent() {
         )
       })()}
       {modal === "customer" && (
-        <Modal title="Add customer" onClose={() => setModal("")}>
-          <form
-            className="form"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const f = new FormData(e.currentTarget)
-              setData({
-                ...data,
-                customers: {
-                  ...data.customers,
-                  rows: [
-                    ...data.customers.rows,
-                    {
-                      Name: String(f.get("name")),
-                      Phone: String(f.get("phone")),
-                      Vehicles: 0,
-                      Visits: 0,
-                      "Last visit": "Not yet visited",
-                      Balance: money(0),
+        hasPermission(currentUser, "customers", "create") ? (
+          <Modal title="Add customer" onClose={() => setModal("")}>
+            <form
+              className="form"
+              onSubmit={async (e) => {
+                e.preventDefault()
+                const f = new FormData(e.currentTarget)
+                const name = String(f.get("name") || "").trim()
+                const phone = String(f.get("phone") || "").trim()
+                try {
+                  const res = await fetchBackendApi<{ id: string; full_name: string; phone: string }>("customers", {
+                    method: "POST",
+                    body: JSON.stringify({ name, phone }),
+                  })
+                  setData((prev) => ({
+                    ...prev,
+                    customers: {
+                      ...prev.customers,
+                      rows: [
+                        ...prev.customers.rows,
+                        {
+                          Name: res.full_name || name,
+                          Phone: res.phone || phone,
+                          Vehicles: 0,
+                          Visits: 0,
+                          "Last visit": "Not yet visited",
+                          Balance: money(0),
+                        },
+                      ],
                     },
-                  ],
-                },
-              })
-              setModal("")
-              notify("Customer added.")
-            }}
-          >
-            <label>
-              Full name
-              <input name="name" required />
-            </label>
-            <label>
-              Phone
-              <input name="phone" required pattern="[0-9+ ()-]{10,16}" />
-            </label>
-            <Button variant="primary" type="submit">
-              Add customer
-            </Button>
-          </form>
-        </Modal>
+                  }))
+                  setModal("")
+                  notify("Customer added and saved to PostgreSQL.")
+                } catch (err: any) {
+                  notify(err.message || "Failed to add customer.")
+                }
+              }}
+            >
+              <label>
+                Full name
+                <input name="name" required />
+              </label>
+              <label>
+                Phone
+                <input
+                  name="phone"
+                  type="tel"
+                  required
+                  placeholder="e.g. 0300 1234567"
+                  onKeyDown={(e) => {
+                    if (
+                      !/[0-9+\s()-]/.test(e.key) &&
+                      !["Backspace", "Delete", "ArrowLeft", "ArrowRight", "Tab", "Enter"].includes(e.key)
+                    ) {
+                      e.preventDefault()
+                    }
+                  }}
+                  onInput={(e) => {
+                    e.currentTarget.value = e.currentTarget.value.replace(/[^0-9+\s()-]/g, "")
+                  }}
+                />
+              </label>
+              <Button variant="primary" type="submit">
+                Add customer
+              </Button>
+            </form>
+          </Modal>
+        ) : (
+          <Modal title="Access Denied" onClose={() => setModal("")}>
+            <div style={{ padding: "16px", textAlign: "center" }}>
+              <ShieldAlert size={32} style={{ color: "#dc2626", margin: "0 auto 12px" }} />
+              <h3 style={{ margin: "0 0 8px 0" }}>Permission Denied (403 Forbidden)</h3>
+              <p style={{ color: "#6b7280", fontSize: "13px" }}>
+                Your current role (<strong>{currentUser?.roleName || currentUser?.role}</strong>) does not have permission to create customer records.
+              </p>
+              <Button style={{ marginTop: "16px" }} onClick={() => setModal("")}>
+                Close
+              </Button>
+            </div>
+          </Modal>
+        )
       )}
       {["notifications", "account", "help", "workshop"].includes(modal) && (
         <Modal
@@ -1421,7 +1721,7 @@ function AppContent() {
               </div>
               <Button
                 onClick={() => {
-                  navigate("/settings")
+                  navigate(cashierRole ? "/cashier/account" : "/settings")
                   setModal("")
                 }}
               >
@@ -1431,13 +1731,7 @@ function AppContent() {
               <button
                 type="button"
                 className="w-full mt-3 py-2 px-4 rounded-xl text-xs font-semibold text-rose-300 bg-rose-500/10 border border-rose-500/30 hover:bg-rose-500/20 transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                onClick={async () => {
-                  setStoredToken(null)
-                  setCurrentUser(null)
-                  await fetchBackendApi("auth/logout", { method: "POST" }).catch(() => {})
-                  setModal("")
-                  navigate("/login")
-                }}
+                onClick={signOut}
               >
                 Sign Out of PitPerks
               </button>

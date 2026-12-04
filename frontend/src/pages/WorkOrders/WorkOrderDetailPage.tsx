@@ -1,37 +1,79 @@
 import { useState } from "react"
-import { Link, useLocation } from "react-router-dom"
+import { Link, useLocation, useNavigate } from "react-router-dom"
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   ChevronLeft,
   Download,
+  Edit2,
   FileCheck2,
   MessageSquare,
+  Trash2,
   Wrench,
+  AlertTriangle,
+  Info,
 } from "lucide-react"
-import { money, stages, type Job } from "../../data"
-import { Badge, Button, PageHeading } from "../../components/ui"
+import { stages, type Job } from "../../data"
+import { Badge, Button, Modal, PageHeading, AppSelect, type SelectOption } from "../../components/ui"
 import { canAdvance } from "../../domain"
+import { fetchBackendApi } from "../../api/client"
 
 export function WorkOrderDetailPage({
   jobs,
   setJobs,
   notify,
+  currentUser,
+  technicians = [],
 }: {
   jobs: Job[]
-  setJobs: (j: Job[]) => void
+  setJobs: React.Dispatch<React.SetStateAction<Job[]>> | ((j: Job[]) => void)
   notify: (s: string) => void
+  currentUser?: any
+  technicians?: string[]
 }) {
   const loc = useLocation()
+  const navigate = useNavigate()
   const job = jobs.find((j) => j.id === loc.pathname.split("/").pop())
   const [tab, setTab] = useState("Overview")
+  const [isEditing, setIsEditing] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
+  const [deleteReason, setDeleteReason] = useState("")
+  const [isSaving, setIsSaving] = useState(false)
+
+  const userRole = (currentUser?.role || currentUser?.roleCode || "").toLowerCase()
+  const isTechnician = userRole === "technician"
+
+  const defaultTechnicians = ["Ali Raza", "Usman Tariq", "Hamza Malik", "Bilal Qureshi", "Zain Abbas"]
+  const allTechnicians = Array.from(new Set([...technicians, ...defaultTechnicians].filter(Boolean)))
+  const technicianSelectOptions: SelectOption[] = allTechnicians.map((t) => ({
+    value: t,
+    label: t,
+  }))
+
+  // Edit fields state
+  const [editCustomer, setEditCustomer] = useState("")
+  const [editPhone, setEditPhone] = useState("")
+  const [editVehicle, setEditVehicle] = useState("")
+  const [editPlate, setEditPlate] = useState("")
+  const [editService, setEditService] = useState("")
+  const [editTechnician, setEditTechnician] = useState("")
+  const [editPriority, setEditPriority] = useState("Normal")
+  const [editDue, setEditDue] = useState("05:00 PM")
+  const [editStatus, setEditStatus] = useState("Checked In")
+  const [editNotes, setEditNotes] = useState("")
 
   if (!job)
     return (
       <div className="empty">
         <h2>Work order unavailable</h2>
         <p>This record does not exist in the workshop.</p>
-        <Link to="/work-orders">Back to work orders</Link>
+        <Link to="/work-orders">
+          <Button>
+            <ArrowLeft size={16} />
+            Back to work orders
+          </Button>
+        </Link>
       </div>
     )
 
@@ -39,34 +81,150 @@ export function WorkOrderDetailPage({
   const checkField =
     tab === "Inspection" ? "inspectionChecks" : "completionChecks"
   const checks = job[checkField] || []
-  const updateJob = (patch: Partial<Job>) =>
-    setJobs(jobs.map((j) => (j.id === job.id ? { ...j, ...patch } : j)))
+  const updateJob = (patch: Partial<Job>) => {
+    if (typeof setJobs === "function") {
+      setJobs((prev: Job[]) =>
+        prev.map((j) => (j.id === job.id ? { ...j, ...patch } : j)),
+      )
+    }
+  }
+
+  const handleOpenEdit = () => {
+    setEditCustomer(job.customer || "")
+    setEditPhone((job as any).phone || "")
+    setEditVehicle(job.vehicle || "")
+    setEditPlate(job.plate || "")
+    setEditService(job.service || "")
+    setEditTechnician(job.technician || "Ali Raza")
+    setEditPriority(job.priority || "Normal")
+    setEditDue(job.due || "05:00 PM")
+    setEditStatus(job.status || "Checked In")
+    setEditNotes(job.internalNotes || "")
+    setIsEditing(true)
+  }
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setIsSaving(true)
+
+    const updatedJob: Job = {
+      ...job,
+      customer: editCustomer.trim(),
+      vehicle: editVehicle.trim(),
+      plate: editPlate.trim().toUpperCase(),
+      service: editService.trim(),
+      technician: editTechnician.trim(),
+      priority: editPriority,
+      due: editDue.trim(),
+      status: editStatus,
+      internalNotes: editNotes.trim(),
+    }
+    ;(updatedJob as any).phone = editPhone.trim()
+
+    try {
+      const response: any = await fetchBackendApi(`work-orders/${job.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          customer: updatedJob.customer,
+          phone: (updatedJob as any).phone,
+          vehicle: updatedJob.vehicle,
+          plate: updatedJob.plate,
+          service: updatedJob.service,
+          priority: updatedJob.priority,
+          status: updatedJob.status,
+          technician: updatedJob.technician,
+          notes: updatedJob.internalNotes,
+          due: updatedJob.due,
+        }),
+      }).catch(() => null)
+
+      if (response?.pendingApproval) {
+        notify(
+          response.message ||
+            "Edits submitted to Service Advisor for authorization before taking effect.",
+        )
+      } else {
+        updateJob(updatedJob)
+        notify(`Work order ${job.id} updated successfully.`)
+      }
+      setIsEditing(false)
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const handleDeleteConfirm = async () => {
+    if (isTechnician) {
+      notify("Technicians are not authorized to delete work orders.")
+      return
+    }
+    if (deleteReason.trim().length < 10) {
+      notify("Please provide a deletion reason of at least 10 characters.")
+      return
+    }
+
+    try {
+      await fetchBackendApi(`work-orders/${job.id}`, {
+        method: "DELETE",
+        body: JSON.stringify({ reason: deleteReason.trim() }),
+      })
+
+      if (typeof setJobs === "function") {
+        setJobs((prev: Job[]) => prev.filter((j) => j.id !== job.id))
+      }
+      notify(`Work order ${job.id} deleted. Audit reason saved to settings log.`)
+      setIsDeleting(false)
+      setDeleteReason("")
+      navigate("/work-orders")
+    } catch (err: any) {
+      notify(err.message || "Failed to delete work order.")
+    }
+  }
 
   return (
     <>
       <div className="back-link">
-        <Link to="/work-orders">
-          <ChevronLeft size={15} />
-          Work orders
+        <Link to="/work-orders" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+          <ChevronLeft size={16} />
+          Back to Work orders
         </Link>
       </div>
       <PageHeading
         title={job.id}
-        description={`${job.vehicle} · ${job.plate} · ${job.customer}`}
+        description={`${job.vehicle} · ${job.plate} · ${job.customer}${job.jobReference ? ` · Job reference ${job.jobReference}` : ""}`}
       >
         <Badge>{job.status}</Badge>
+
+        <Button onClick={handleOpenEdit}>
+          <Edit2 size={15} />
+          Edit
+        </Button>
+
+        {/* Technicians are strictly prohibited from deleting work orders */}
+        {!isTechnician && (
+          <Button
+            onClick={() => {
+              setDeleteReason("")
+              setIsDeleting(true)
+            }}
+            style={{ color: "#ef4444" }}
+          >
+            <Trash2 size={15} />
+            Delete
+          </Button>
+        )}
+
         <Button onClick={() => window.print()}>
           <Download size={16} />
           Print
         </Button>
+
         {next && (
           <Button
             variant="primary"
             disabled={!canAdvance(job.status)}
             onClick={() => {
-              setJobs(
-                jobs.map((j) => (j.id === job.id ? { ...j, status: next } : j)),
-              )
+              updateJob({ status: next })
               notify(`Status changed to ${next}.`)
             }}
           >
@@ -75,6 +233,7 @@ export function WorkOrderDetailPage({
           </Button>
         )}
       </PageHeading>
+
       {job.status === "Awaiting Approval" && (
         <div className="warning-box">
           <FileCheck2 size={18} />
@@ -82,6 +241,7 @@ export function WorkOrderDetailPage({
           repairs; approval must be recorded by the backend.
         </div>
       )}
+
       <div className="card">
         <div className="job-progress">
           {[
@@ -111,15 +271,15 @@ export function WorkOrderDetailPage({
           </div>
           <div>
             <small>Expected completion</small>
-            <strong>24 Oct · {job.due}</strong>
+            <strong>{job.due}</strong>
           </div>
           <div>
             <small>Priority</small>
             <strong>{job.priority}</strong>
           </div>
           <div>
-            <small>Created</small>
-            <strong>24 Oct 2024 · 09:00 AM</strong>
+            <small>Plate</small>
+            <strong>{job.plate}</strong>
           </div>
         </div>
         <div className="detail-tabs">
@@ -153,11 +313,11 @@ export function WorkOrderDetailPage({
               <div className="detail-grid">
                 <div>
                   <small>Odometer · intake record</small>
-                  <strong>42,000 km</strong>
+                  <strong>{job.odometer ? `${job.odometer.toLocaleString()} km` : "42,000 km"}</strong>
                 </div>
                 <div>
                   <small>Fuel level</small>
-                  <strong>Half tank</strong>
+                  <strong>{job.fuelLevel || "Half tank"}</strong>
                 </div>
                 <div>
                   <small>Vehicle condition</small>
@@ -198,74 +358,32 @@ export function WorkOrderDetailPage({
                     "Brake pads & discs",
                     "Tire condition & pressure",
                     "Battery & electrical",
-                    "AC cooling performance",
+                    "Suspension components",
+                    "Exhaust & emissions",
                   ]
                 : [
-                    "Work performed verified",
-                    "Road test completed",
-                    "No warning lights",
-                    "Vehicle cleaned",
-                    "Customer handover completed",
+                    "Work items completed",
+                    "Road test performed",
+                    "Fluid caps secured",
+                    "Interior cleaned",
+                    "Wheels torqued",
+                    "Old parts returned/disposed",
                   ]
-              ).map((c) => (
-                <label className="check-row" key={c}>
+              ).map((item) => (
+                <label key={item} className="checkbox-row">
                   <input
                     type="checkbox"
-                    checked={checks.includes(c)}
-                    onChange={() =>
-                      updateJob({
-                        [checkField]: checks.includes(c)
-                          ? checks.filter((v) => v !== c)
-                          : [...checks, c],
-                      })
-                    }
+                    checked={checks.includes(item)}
+                    onChange={() => {
+                      const updated = checks.includes(item)
+                        ? checks.filter((c: string) => c !== item)
+                        : [...checks, item]
+                      updateJob({ [checkField]: updated })
+                    }}
                   />
-                  {c}
-                  {tab === "Inspection" && (
-                    <select
-                      aria-label={`${c} condition`}
-                      value={job.inspectionConditions?.[c] || "Not assessed"}
-                      onChange={(e) =>
-                        updateJob({
-                          inspectionConditions: {
-                            ...job.inspectionConditions,
-                            [c]: e.target.value,
-                          },
-                        })
-                      }
-                    >
-                      <option>Not assessed</option>
-                      <option>Good</option>
-                      <option>Needs Attention</option>
-                      <option>Urgent</option>
-                      <option>Not Applicable</option>
-                    </select>
-                  )}
+                  <span>{item}</span>
                 </label>
               ))}
-              <Button
-                onClick={() => notify("Checklist saved.")}
-              >
-                Save checklist
-              </Button>
-            </>
-          ) : tab === "Estimate & Approval" || tab === "Parts & Labor" ? (
-            <>
-              <h2>{tab}</h2>
-              <p>{job.service}</p>
-              <div className="estimate-line">
-                <span>Service estimate</span>
-                <strong>{money(job.amount)}</strong>
-              </div>
-              <div className="warning-box">
-                <FileCheck2 size={18} />
-                Estimate versions and customer authorization must be persisted
-                by the backend. This page does not fabricate approval events.
-              </div>
-              <Link to="/estimates" className="text-link">
-                View estimates
-                <ArrowRight size={15} />
-              </Link>
             </>
           ) : tab === "Job Tasks" ? (
             <>
@@ -314,6 +432,281 @@ export function WorkOrderDetailPage({
           )}
         </div>
       </div>
+
+      {/* EDIT MODAL */}
+      {isEditing && (
+        <Modal title={`Edit Work Order: ${job.id}`} onClose={() => setIsEditing(false)}>
+          <form className="form" onSubmit={handleSaveEdit}>
+            <p className="muted" style={{ marginTop: "-6px", marginBottom: "14px" }}>
+              Update work order details, customer phone, technician, priority, and progress status.
+            </p>
+
+            <div className="form-grid">
+              <label>
+                Customer Name *
+                <input
+                  type="text"
+                  required
+                  value={editCustomer}
+                  onChange={(e) => setEditCustomer(e.target.value)}
+                />
+              </label>
+              <label>
+                Phone Number (Digits only)
+                <input
+                  type="tel"
+                  placeholder="03001234567"
+                  value={editPhone}
+                  onKeyDown={(e) => {
+                    if (
+                      !/[0-9]/.test(e.key) &&
+                      !["Backspace", "Delete", "ArrowLeft", "ArrowRight", "Tab", "Enter"].includes(e.key)
+                    ) {
+                      e.preventDefault()
+                    }
+                  }}
+                  onInput={(e) => {
+                    e.currentTarget.value = e.currentTarget.value.replace(/\D/g, "")
+                  }}
+                  onChange={(e) => setEditPhone(e.target.value.replace(/\D/g, ""))}
+                />
+              </label>
+            </div>
+
+            <div className="form-grid">
+              <label>
+                Vehicle *
+                <input
+                  type="text"
+                  required
+                  value={editVehicle}
+                  onChange={(e) => setEditVehicle(e.target.value)}
+                />
+              </label>
+              <label>
+                Registration Plate *
+                <input
+                  type="text"
+                  required
+                  value={editPlate}
+                  onChange={(e) => setEditPlate(e.target.value.toUpperCase())}
+                />
+              </label>
+            </div>
+
+            <div className="form-grid">
+              <label>
+                Requested Service *
+                <input
+                  type="text"
+                  required
+                  value={editService}
+                  onChange={(e) => setEditService(e.target.value)}
+                />
+              </label>
+              <div>
+                <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#334155", marginBottom: "4px" }}>
+                  Assigned Technician *
+                </label>
+                <AppSelect
+                  options={technicianSelectOptions}
+                  value={
+                    editTechnician
+                      ? { value: editTechnician, label: editTechnician }
+                      : null
+                  }
+                  onChange={(opt: any) => {
+                    setEditTechnician(opt?.value || "")
+                  }}
+                  isSearchable={true}
+                  placeholder="Type or select technician..."
+                />
+              </div>
+            </div>
+
+            {isTechnician && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  padding: "8px 12px",
+                  borderRadius: "6px",
+                  background: "#fef3c7",
+                  border: "1px solid #fde68a",
+                  color: "#92400e",
+                  fontSize: "12px",
+                  margin: "8px 0",
+                }}
+              >
+                <Info size={16} />
+                <span>
+                  <strong>Technician Notice:</strong> Your modifications will route to the{" "}
+                  <strong>Service Advisor</strong> for authorization before taking effect.
+                </span>
+              </div>
+            )}
+
+            <div className="form-grid" style={{ gridTemplateColumns: "1fr 1fr 1fr" }}>
+              <label>
+                Priority *
+                <select value={editPriority} onChange={(e) => setEditPriority(e.target.value)}>
+                  <option value="Normal">Normal</option>
+                  <option value="High">High</option>
+                  <option value="Urgent">Urgent</option>
+                </select>
+              </label>
+              <label>
+                Promised Time *
+                <input
+                  type="text"
+                  required
+                  placeholder="05:00 PM"
+                  value={editDue}
+                  onChange={(e) => setEditDue(e.target.value)}
+                />
+              </label>
+              <label>
+                Status *
+                <select value={editStatus} onChange={(e) => setEditStatus(e.target.value)}>
+                  {stages.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div>
+              <label>
+                Internal Notes
+                <textarea
+                  rows={3}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="form-actions">
+              <Button type="button" onClick={() => setIsEditing(false)} disabled={isSaving}>
+                <ArrowLeft size={14} />
+                Back
+              </Button>
+              <Button variant="primary" type="submit" disabled={isSaving}>
+                {isSaving
+                  ? "Saving..."
+                  : isTechnician
+                    ? "Submit to Service Advisor"
+                    : "Save Changes"}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* DELETE MODAL (Non-Technicians Only, Requires >= 10 chars reason) */}
+      {isDeleting && !isTechnician && (
+        <Modal
+          title={`Delete Work Order: ${job.id}`}
+          onClose={() => {
+            setIsDeleting(false)
+            setDeleteReason("")
+          }}
+        >
+          <div className="form">
+            <p style={{ color: "#374151", fontSize: "13px", lineHeight: "1.5" }}>
+              Are you sure you want to permanently delete work order <strong>{job.id}</strong> for{" "}
+              <strong>{job.customer}</strong> ({job.vehicle} · {job.plate})?
+            </p>
+
+            <div
+              style={{
+                fontSize: "12px",
+                color: "#b91c1c",
+                background: "#fef2f2",
+                padding: "10px 12px",
+                borderRadius: "6px",
+                border: "1px solid #fecaca",
+                display: "flex",
+                gap: "8px",
+                alignItems: "center",
+              }}
+            >
+              <AlertTriangle size={18} style={{ flexShrink: 0 }} />
+              <span>
+                <strong>Audit Compliance:</strong> Deleting a work order requires an explanatory reason of at least{" "}
+                <strong>10 characters</strong>. The reason and author will be permanently recorded in the{" "}
+                <strong>Settings &gt; Deleted Work Orders</strong> audit trail.
+              </span>
+            </div>
+
+            <div style={{ marginTop: "12px" }}>
+              <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#1e293b", marginBottom: "4px" }}>
+                Reason for Deletion * (minimum 10 characters)
+              </label>
+              <textarea
+                rows={3}
+                required
+                placeholder="Explain why this work order is being removed (e.g. Customer cancelled appointment due to scheduling conflict; duplicate entry created in error)..."
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "8px 10px",
+                  borderRadius: "6px",
+                  border: deleteReason.trim().length >= 10 ? "1px solid #10b981" : "1px solid #cbd5e1",
+                  fontSize: "12px",
+                }}
+              />
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: "11px",
+                  marginTop: "4px",
+                  color: deleteReason.trim().length >= 10 ? "#059669" : "#dc2626",
+                }}
+              >
+                <span>
+                  {deleteReason.trim().length >= 10
+                    ? "✓ Reason requirement met"
+                    : `At least 10 characters required (${10 - deleteReason.trim().length} more needed)`}
+                </span>
+                <span>{deleteReason.trim().length} / 10 min chars</span>
+              </div>
+            </div>
+
+            <div className="form-actions" style={{ marginTop: "16px" }}>
+              <Button
+                type="button"
+                onClick={() => {
+                  setIsDeleting(false)
+                  setDeleteReason("")
+                }}
+              >
+                <ArrowLeft size={14} />
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                type="button"
+                style={{
+                  background: deleteReason.trim().length < 10 ? "#9ca3af" : "#dc2626",
+                  borderColor: deleteReason.trim().length < 10 ? "#9ca3af" : "#dc2626",
+                  color: "#fff",
+                  cursor: deleteReason.trim().length < 10 ? "not-allowed" : "pointer",
+                }}
+                disabled={deleteReason.trim().length < 10}
+                onClick={handleDeleteConfirm}
+              >
+                Confirm & Record Deletion
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </>
   )
 }

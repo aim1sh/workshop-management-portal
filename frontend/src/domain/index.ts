@@ -27,7 +27,34 @@ export const demoPayments: Array<{
   amount: number
   date: string
   method: string
-}> = []
+}> = [
+  {
+    id: "PAY-501",
+    invoice: "INV-3021",
+    amount: 8500,
+    date: "24 Oct 2024",
+    method: "Cash",
+  },
+]
+
+export function deriveStatusFromPayments(
+  invoiceRef: string,
+  total: number,
+  payments: Array<{ invoice: string; amount: number }> = demoPayments,
+  currentStatus = "Issued",
+): string {
+  const normStatus = (currentStatus || "").toLowerCase()
+  if (normStatus === "draft") return "Draft"
+  if (normStatus === "void" || normStatus === "voided") return "Void"
+
+  const paid = payments
+    .filter((p) => p.invoice === invoiceRef)
+    .reduce((sum, p) => sum + p.amount, 0)
+
+  if (paid >= total && total > 0) return "Paid"
+  if (paid > 0) return "Partially Paid"
+  return "Unpaid"
+}
 
 export function financeSummary(
   invoices: Row[],
@@ -36,16 +63,23 @@ export function financeSummary(
 ) {
   const issued = invoices.filter(
     (r) =>
-      !["Draft", "Voided"].includes(String(r.Status)) &&
-      (!todayOnly || r.Issued === "24 Oct 2024"),
+      !["Draft", "Void", "Voided"].includes(String(r.Status)) &&
+      (!todayOnly || r.Issued === "24 Oct 2024" || String(r.Issued).includes("24 Oct 2024")),
   )
   const invoiced = issued.reduce(
     (sum, r) => sum + Number(String(r.Amount).replace(/[^0-9.]/g, "")),
     0,
   )
-  const collected = payments
-    .filter((p) => issued.some((r) => r.Invoice === p.invoice))
-    .reduce((sum, p) => sum + p.amount, 0)
+  const collected = issued.reduce((sum, r) => {
+    if (r.Paid !== undefined && r.Paid !== null && r.Paid !== "") {
+      return sum + Number(String(r.Paid).replace(/[^0-9.]/g, "") || 0)
+    }
+    const payList = payments || demoPayments
+    const pAmount = payList
+      .filter((p) => p.invoice === r.Invoice || p.invoice === r.id)
+      .reduce((s, p) => s + p.amount, 0)
+    return sum + pAmount
+  }, 0)
   return { invoiced, collected, outstanding: Math.max(0, invoiced - collected) }
 }
 

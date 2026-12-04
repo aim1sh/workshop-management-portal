@@ -61,3 +61,8 @@ skills-lock.json
 /.plugins/
 /.opencode-skills/
 .agents/
+
+# Local databases and temporary state
+backend/data/
+postmaster.pid
+
