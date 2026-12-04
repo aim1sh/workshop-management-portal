@@ -31,7 +31,6 @@ import approvalRoutes from './modules/approvals/approvals.routes.js';
 import platformRoutes from './modules/platform/platform.routes.js';
 import accountsRoutes from './modules/accounts/accounts.routes.js';
 import expensesRoutes from './modules/expenses/expenses.routes.js';
-import cashierRoutes from './modules/cashier/cashier.routes.js';
 
 const app = express();
 const PORT = config.port || 5001;
