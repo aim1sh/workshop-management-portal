@@ -33,6 +33,7 @@ import {
   PanelLeftClose,
   Search,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Star,
   Store,
@@ -447,7 +448,7 @@ function AppContent() {
     }
 
     if (hasPermission(currentUser, "vehicles", "view")) {
-      fetchBackendApi<{ items: Array<{ vehicle: string; plate: string; owner: string; year: number | null; mileage: string }> }>("vehicles")
+      fetchBackendApi<{ items: Array<{ id: string; vehicle: string; plate: string; owner: string; year: number | null; mileage: string; vin?: string; engineNumber?: string }> }>("vehicles")
         .then((res) => {
           if (res?.items) {
             setData((prev) => ({
@@ -455,11 +456,13 @@ function AppContent() {
               vehicles: {
                 ...prev.vehicles,
                 rows: res.items.map((v) => ({
+                  id: v.id,
                   Vehicle: v.vehicle,
                   Registration: v.plate,
                   Customer: v.owner,
                   Year: v.year || "—",
                   Mileage: v.mileage,
+                  "Engine Number": v.engineNumber || "—",
                   "Last service": "—",
                 })),
               },
@@ -706,6 +709,23 @@ function AppContent() {
           body: JSON.stringify({
             name: row.Name || row.name,
             phone: row.Phone || row.phone,
+          }),
+        })
+      } else if (key === "vehicles") {
+        const fullVeh = String(row.Vehicle || row.vehicle || "").trim();
+        const parts = fullVeh.split(" ");
+        const make = parts[0] || "Unknown";
+        const model = parts.slice(1).join(" ") || "Model";
+        await fetchBackendApi("vehicles", {
+          method: "POST",
+          body: JSON.stringify({
+            make,
+            model,
+            plate: row.Registration || row.plate,
+            year: row.Year && row.Year !== "—" ? parseInt(String(row.Year), 10) : null,
+            mileage: row.Mileage ? parseInt(String(row.Mileage).replace(/\D/g, ""), 10) : null,
+            vin: row.VIN || null,
+            engineNumber: row["Engine Number"] || null,
           }),
         })
       }

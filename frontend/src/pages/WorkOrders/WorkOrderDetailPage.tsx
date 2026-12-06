@@ -27,7 +27,7 @@ export function WorkOrderDetailPage({
   technicians = [],
 }: {
   jobs: Job[]
-  setJobs: React.Dispatch<React.SetStateAction<Job[]>> | ((j: Job[]) => void)
+  setJobs: React.Dispatch<React.SetStateAction<Job[]>>
   notify: (s: string) => void
   currentUser?: any
   technicians?: string[]

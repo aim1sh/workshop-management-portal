@@ -36,7 +36,7 @@ export function WorkOrdersPage({
   canCreate = true,
 }: {
   jobs: Job[]
-  setJobs?: React.Dispatch<React.SetStateAction<Job[]>> | ((jobs: Job[]) => void)
+  setJobs?: React.Dispatch<React.SetStateAction<Job[]>>
   open?: (s: string) => void
   notify?: (s: string) => void
   currentUser?: any
