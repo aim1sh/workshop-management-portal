@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../../shared/db.js';
-import { ForbiddenError, NotFoundError, ValidationError } from '../../shared/errors.js';
+import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from '../../shared/errors.js';
+import { logAudit } from '../../middleware/audit.js';
 import { cashierContext } from '../cashier/cashierData.js';
 import { getNextSequence } from '../../shared/sequence.js';
 import { checkout } from '../cashier/checkout.js';
@@ -519,6 +520,10 @@ router.post('/', requirePermission('invoices', 'create'), async (req, res, next)
 router.post('/:id/payments', requirePermission('payments', 'create'), async (req, res, next) => {
   try {
     const { amount, method, reference, date, idempotencyKey, cashTendered, sessionId, expectedBalance } = req.body;
+    const effectiveIdempotencyKey = String(idempotencyKey || req.get('Idempotency-Key') || '').trim();
+    if (!effectiveIdempotencyKey) {
+      throw new ValidationError('Idempotency key is required (Idempotency-Key header or idempotencyKey field).');
+    }
 
     // Cashier session checkout integration if sessionId is provided
     if (sessionId) {
@@ -569,23 +574,21 @@ router.post('/:id/payments', requirePermission('payments', 'create'), async (req
 
     const result = await withTransaction(async (client) => {
       // 1. Check idempotency
-      if (idempotencyKey) {
-        const { rows: existing } = await client.query(
-          `SELECT id, reference_num, amount, payment_method, paid_at FROM payments WHERE idempotency_key = $1`,
-          [idempotencyKey]
-        );
-        if (existing.length > 0) {
-          const ex = existing[0];
-          return {
-            cached: true,
-            paymentId: ex.id,
-            reference: ex.reference_num,
-            receiptNumber: ex.reference_num,
-            amount: Number(ex.amount),
-            remainingBalance: balanceDue,
-            invoiceStatus: deriveInvoiceStatus(invoice.status, invoice.total, invoice.amount_paid),
-          };
-        }
+      const { rows: existing } = await client.query(
+        `SELECT id, reference_num, amount, payment_method, paid_at FROM payments WHERE idempotency_key = $1`,
+        [effectiveIdempotencyKey]
+      );
+      if (existing.length > 0) {
+        const ex = existing[0];
+        return {
+          cached: true,
+          paymentId: ex.id,
+          reference: ex.reference_num,
+          receiptNumber: ex.reference_num,
+          amount: Number(ex.amount),
+          remainingBalance: balanceDue,
+          invoiceStatus: deriveInvoiceStatus(invoice.status, invoice.total, invoice.amount_paid),
+        };
       }
 
       // 2. Generate numbered receipt reference: PAY-502, PAY-503...
@@ -616,7 +619,7 @@ router.post('/:id/payments', requirePermission('payments', 'create'), async (req
           idempotency_key, recorded_by, paid_at
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) 
         RETURNING id, reference_num, amount, paid_at`,
-        [workshopId, invoice.id, payAmount, normMethod, payRef, idempotencyKey || null, actorId, payDate.toISOString()]
+        [workshopId, invoice.id, payAmount, normMethod, payRef, effectiveIdempotencyKey, actorId, payDate.toISOString()]
       );
 
       // 5. Update invoice amount_paid
@@ -657,7 +660,7 @@ router.post('/:id/payments', requirePermission('payments', 'create'), async (req
       },
     });
 
-    res.status(201).json(result);
+    res.status(result.cached ? 200 : 201).json(result);
   } catch (err) {
     next(err);
   }

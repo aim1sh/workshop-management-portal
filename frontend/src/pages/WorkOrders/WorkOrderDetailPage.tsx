@@ -40,6 +40,12 @@ export function WorkOrderDetailPage({
   const [isDeleting, setIsDeleting] = useState(false)
   const [deleteReason, setDeleteReason] = useState("")
   const [isSaving, setIsSaving] = useState(false)
+  const [showAuthModal, setShowAuthModal] = useState(false)
+  const [authDecision, setAuthDecision] = useState<"approve" | "decline">("approve")
+  const [authBy, setAuthBy] = useState("Customer (In Person / Phone)")
+  const [authNotes, setAuthNotes] = useState("")
+  const [authSubmitting, setAuthSubmitting] = useState(false)
+  const [generatingInvoice, setGeneratingInvoice] = useState(false)
 
   const userRole = (currentUser?.role || currentUser?.roleCode || "").toLowerCase()
   const isTechnician = userRole === "technician"
@@ -219,6 +225,45 @@ export function WorkOrderDetailPage({
           Print
         </Button>
 
+        {job.status === "Awaiting Approval" && !isTechnician && (
+          <Button variant="primary" onClick={() => setShowAuthModal(true)}>
+            <FileCheck2 size={16} />
+            Authorize Repairs
+          </Button>
+        )}
+
+        {["Ready for Pickup", "Delivered"].includes(job.status) && !isTechnician && (
+          <Button
+            variant="primary"
+            disabled={generatingInvoice}
+            onClick={async () => {
+              setGeneratingInvoice(true)
+              try {
+                const res = await fetchBackendApi<any>("invoices", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    workOrderNumber: (job as any).dbId || job.id,
+                    customerName: job.customer,
+                    customerPhone: (job as any).phone || "",
+                    amount: Number(job.amount || 0),
+                    status: "unpaid",
+                    notes: `Generated from Work Order ${job.id}`,
+                  }),
+                })
+                notify(`Invoice ${res?.reference || ""} generated for ${job.id}.`)
+                navigate("/invoices")
+              } catch (err: any) {
+                notify(err?.message || "Failed to generate invoice.")
+              } finally {
+                setGeneratingInvoice(false)
+              }
+            }}
+          >
+            <FileCheck2 size={16} />
+            {generatingInvoice ? "Generating..." : "Generate Invoice"}
+          </Button>
+        )}
+
         {next && (
           <Button
             variant="primary"
@@ -235,10 +280,16 @@ export function WorkOrderDetailPage({
       </PageHeading>
 
       {job.status === "Awaiting Approval" && (
-        <div className="warning-box">
-          <FileCheck2 size={18} />
-          Customer authorization is required. A sent estimate does not authorize
-          repairs; approval must be recorded by the backend.
+        <div className="warning-box" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+          <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <FileCheck2 size={18} />
+            Customer authorization is required before repairs can begin.
+          </span>
+          {!isTechnician && (
+            <Button variant="primary" onClick={() => setShowAuthModal(true)}>
+              Authorize Repairs
+            </Button>
+          )}
         </div>
       )}
 
@@ -705,6 +756,75 @@ export function WorkOrderDetailPage({
               </Button>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {showAuthModal && (
+        <Modal title={`Authorize Repairs · ${job.id}`} onClose={() => setShowAuthModal(false)}>
+          <form
+            className="form"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              setAuthSubmitting(true)
+              try {
+                const estList = await fetchBackendApi<{ items: any[] }>("estimates")
+                const matchEst = (estList?.items || []).find(
+                  (est) =>
+                    est.workOrderRef === job.id ||
+                    est.work_order_id === (job as any).dbId ||
+                    est.workOrderId === (job as any).dbId,
+                )
+                if (matchEst) {
+                  await fetchBackendApi(`estimates/${matchEst.id || matchEst.reference}/authorizations`, {
+                    method: "POST",
+                    body: JSON.stringify({
+                      decision: authDecision,
+                      authorizedBy: authBy.trim() || "Customer",
+                      notes: authNotes.trim(),
+                    }),
+                  })
+                } else if (authDecision === "approve") {
+                  await fetchBackendApi(`work-orders/${(job as any).dbId || job.id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify({ status: "Ready to Start", notes: authNotes.trim() || undefined }),
+                  })
+                }
+                if (authDecision === "approve") {
+                  updateJob({ status: "Ready to Start" })
+                  notify(`Customer authorization recorded. ${job.id} is now Ready to Start.`)
+                } else {
+                  notify(`Estimate declined for ${job.id}.`)
+                }
+                setShowAuthModal(false)
+              } catch (err: any) {
+                notify(err?.message || "Failed to record authorization.")
+              } finally {
+                setAuthSubmitting(false)
+              }
+            }}
+          >
+            <label>
+              Customer Decision
+              <select value={authDecision} onChange={(e) => setAuthDecision(e.target.value as "approve" | "decline")}>
+                <option value="approve">Approve Repairs (Move to Ready to Start)</option>
+                <option value="decline">Decline Estimate</option>
+              </select>
+            </label>
+            <label>
+              Authorized By
+              <input value={authBy} onChange={(e) => setAuthBy(e.target.value)} required placeholder="e.g. Customer (Phone / In Person)" />
+            </label>
+            <label>
+              Authorization Notes
+              <textarea value={authNotes} onChange={(e) => setAuthNotes(e.target.value)} placeholder="Optional customer remarks..." />
+            </label>
+            <div className="form-actions">
+              <Button type="button" variant="secondary" onClick={() => setShowAuthModal(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={authSubmitting}>
+                {authSubmitting ? "Recording..." : "Submit Authorization"}
+              </Button>
+            </div>
+          </form>
         </Modal>
       )}
     </>
