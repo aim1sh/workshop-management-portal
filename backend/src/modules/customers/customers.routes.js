@@ -90,6 +90,22 @@ router.post('/', requirePermission('customers', 'create'), async (req, res, next
     const dealershipId = req.dealershipId || req.membership?.dealership_id || '00000000-0000-0000-0000-000000000001';
     const { name, phone, email, notes, cnic, salespersonId } = req.body;
 
+    // Prevent duplicate customer profiles if same phone already exists
+    if (phone && phone.trim()) {
+      const { rows: existing } = await query(
+        `SELECT id, full_name, phone, email, cnic_masked, created_at FROM customers 
+         WHERE (workshop_id = $1 OR dealership_id = $2) AND phone = $3 AND is_active = true LIMIT 1`,
+        [workshopId, dealershipId, phone.trim()]
+      );
+      if (existing.length > 0) {
+        const cust = existing[0];
+        return res.status(200).json({
+          ...cust,
+          cnic: cust.cnic_masked,
+        });
+      }
+    }
+
     let cnicEncrypted = null;
     let cnicMasked = null;
 

@@ -32,13 +32,19 @@ function formatWorkOrder(row, index = 0) {
     ? new Date(row.due_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
     : '05:00 PM';
 
+  const ref = row.job_reference || `WO-${2038 + index}`;
   return {
-    id: `WO-${2038 + index}`,
+    id: ref,
     dbId: row.id,
-    jobReference: row.job_reference || `WO-${row.id.replaceAll('-', '').slice(-16).toUpperCase()}`,
+    jobReference: ref,
     customer: row.customer_name,
+    customerId: row.customer_id,
+    phone: row.customer_phone || '',
     vehicle: row.vehicle_name,
+    vehicleId: row.vehicle_id,
     plate: row.registration,
+    vin: row.vin || '',
+    engineNumber: row.engine_number || '',
     service: row.service_summary,
     technician: row.technician_name || 'Ali Raza',
     technicianId: row.technician_id,
@@ -72,9 +78,14 @@ router.get('/', requirePermission('work_orders', 'view'), async (req, res, next)
         wo.fuel_level,
         wo.due_at,
         wo.created_at,
+        c.id as customer_id,
         c.full_name as customer_name,
+        c.phone as customer_phone,
+        v.id as vehicle_id,
         CONCAT(v.year, ' ', v.make, ' ', v.model) as vehicle_name,
         v.registration,
+        v.vin,
+        v.engine_number,
         u.id as technician_id,
         u.full_name as technician_name,
         COALESCE(est.total, 0) as estimated_amount
@@ -230,7 +241,7 @@ router.get('/:id', requirePermission('work_orders', 'view'), async (req, res, ne
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const { id } = req.params;
 
-    // Check if ID is UUID or formatted string like WO-2041
+    // Check if ID is UUID, job_reference, or legacy formatted string like WO-2041
     const { rows: all } = await query(
       `SELECT 
         wo.id,
@@ -243,9 +254,14 @@ router.get('/:id', requirePermission('work_orders', 'view'), async (req, res, ne
         wo.odometer_in,
         wo.fuel_level,
         wo.due_at,
+        c.id as customer_id,
         c.full_name as customer_name,
+        c.phone as customer_phone,
+        v.id as vehicle_id,
         CONCAT(v.year, ' ', v.make, ' ', v.model) as vehicle_name,
         v.registration,
+        v.vin,
+        v.engine_number,
         u.id as technician_id,
         u.full_name as technician_name,
         COALESCE(est.total, 0) as estimated_amount
@@ -259,16 +275,14 @@ router.get('/:id', requirePermission('work_orders', 'view'), async (req, res, ne
       [workshopId]
     );
 
-    let match = null;
+    let match = all.find(r => r.id === id || r.job_reference === id);
     let index = 0;
-    if (id.startsWith('WO-')) {
+    if (!match && id.startsWith('WO-')) {
       const idx = parseInt(id.replace(/\D/g, ''), 10) - 2038;
       if (idx >= 0 && idx < all.length) {
         match = all[idx];
         index = idx;
       }
-    } else {
-      match = all.find(r => r.id === id);
     }
 
     if (!match && all.length > 0) match = all[0];
@@ -285,58 +299,157 @@ router.post('/', requirePermission('work_orders', 'create'), async (req, res, ne
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
-    const { customer, vehicle, plate, service, technician, due, amount, notes } = req.body;
+    const {
+      customer,
+      phone,
+      vehicle,
+      plate,
+      make: bodyMake,
+      model: bodyModel,
+      year: bodyYear,
+      vin: bodyVin,
+      engineNumber: bodyEngineNumber,
+      service,
+      technician,
+      priority,
+      due,
+      amount,
+      notes,
+      odometer,
+      fuelLevel,
+      customerComplaint,
+      customerId: providedCustomerId,
+      vehicleId: providedVehicleId,
+    } = req.body;
 
     if (!customer || !plate) {
       throw new ValidationError('Customer name and vehicle registration are required.');
     }
 
     const result = await withTransaction(async (client) => {
-      // 1. Resolve or create customer
-      const { rows: custRows } = await client.query(
-        `SELECT id FROM customers WHERE workshop_id = $1 AND full_name ILIKE $2 LIMIT 1`,
-        [workshopId, customer]
-      );
-      let customerId;
-      if (custRows.length > 0) {
-        customerId = custRows[0].id;
+      // 1. Resolve or create customer (prevent unnecessary duplicate customer records)
+      let customerId = null;
+      if (providedCustomerId) {
+        const { rows: custCheck } = await client.query(
+          `SELECT id, phone FROM customers WHERE id = $1 AND workshop_id = $2 LIMIT 1`,
+          [providedCustomerId, workshopId]
+        );
+        if (custCheck.length > 0) customerId = custCheck[0].id;
+      }
+
+      if (!customerId && phone) {
+        const { rows: custPhoneCheck } = await client.query(
+          `SELECT id, phone FROM customers WHERE workshop_id = $1 AND phone = $2 LIMIT 1`,
+          [workshopId, phone.trim()]
+        );
+        if (custPhoneCheck.length > 0) customerId = custPhoneCheck[0].id;
+      }
+
+      if (!customerId) {
+        const { rows: custNameCheck } = await client.query(
+          `SELECT id, phone FROM customers WHERE workshop_id = $1 AND full_name ILIKE $2 LIMIT 1`,
+          [workshopId, customer.trim()]
+        );
+        if (custNameCheck.length > 0) customerId = custNameCheck[0].id;
+      }
+
+      if (customerId) {
+        // Update phone if missing or provided
+        if (phone) {
+          await client.query(
+            `UPDATE customers SET phone = COALESCE(NULLIF($1, ''), phone), updated_at = NOW() WHERE id = $2`,
+            [phone.trim(), customerId]
+          );
+        }
       } else {
         const { rows: newCust } = await client.query(
-          `INSERT INTO customers (workshop_id, full_name) VALUES ($1, $2) RETURNING id`,
-          [workshopId, customer]
+          `INSERT INTO customers (workshop_id, full_name, phone) VALUES ($1, $2, $3) RETURNING id`,
+          [workshopId, customer.trim(), phone ? phone.trim() : null]
         );
         customerId = newCust[0].id;
       }
 
-      // 2. Resolve or create vehicle
-      const { rows: vehRows } = await client.query(
-        `SELECT id FROM vehicles WHERE workshop_id = $1 AND registration = $2 LIMIT 1`,
-        [workshopId, plate.toUpperCase()]
+      // Increment visit counter for customer
+      await client.query(
+        `UPDATE customers SET total_visits = COALESCE(total_visits, 0) + 1, updated_at = NOW() WHERE id = $1`,
+        [customerId]
       );
-      let vehicleId;
-      if (vehRows.length > 0) {
-        vehicleId = vehRows[0].id;
+
+      // 2. Resolve or create vehicle (prevent unnecessary duplicate vehicle records)
+      let vehicleId = null;
+      const cleanPlate = plate.trim().toUpperCase();
+      if (providedVehicleId) {
+        const { rows: vCheck } = await client.query(
+          `SELECT id FROM vehicles WHERE id = $1 AND workshop_id = $2 LIMIT 1`,
+          [providedVehicleId, workshopId]
+        );
+        if (vCheck.length > 0) vehicleId = vCheck[0].id;
+      }
+
+      if (!vehicleId) {
+        const { rows: vehRows } = await client.query(
+          `SELECT id FROM vehicles WHERE workshop_id = $1 AND registration = $2 LIMIT 1`,
+          [workshopId, cleanPlate]
+        );
+        if (vehRows.length > 0) vehicleId = vehRows[0].id;
+      }
+
+      const parsedOdo = odometer !== undefined && odometer !== null && odometer !== '' ? parseInt(odometer, 10) : null;
+      const parsedYear = bodyYear ? parseInt(bodyYear, 10) : null;
+
+      if (vehicleId) {
+        // Update vehicle details if provided
+        await client.query(
+          `UPDATE vehicles SET
+             vin = COALESCE(NULLIF($1, ''), vin),
+             engine_number = COALESCE(NULLIF($2, ''), engine_number),
+             current_mileage_km = COALESCE($3, current_mileage_km),
+             year = COALESCE($4, year),
+             updated_at = NOW()
+           WHERE id = $5`,
+          [bodyVin ? bodyVin.trim() : null, bodyEngineNumber ? bodyEngineNumber.trim() : null, parsedOdo, parsedYear, vehicleId]
+        );
       } else {
-        const parts = (vehicle || 'Unknown Vehicle').split(' ');
-        const make = parts[0] || 'Unknown';
-        const model = parts.slice(1).join(' ') || 'Model';
+        const parts = (vehicle || 'Unknown Vehicle').trim().split(' ');
+        const make = bodyMake || parts[0] || 'Unknown';
+        const model = bodyModel || parts.slice(1).join(' ') || 'Model';
+
         const { rows: newVeh } = await client.query(
-          `INSERT INTO vehicles (workshop_id, make, model, registration)
-           VALUES ($1, $2, $3, $4) RETURNING id`,
-          [workshopId, make, model, plate.toUpperCase()]
+          `INSERT INTO vehicles (workshop_id, make, model, year, registration, vin, engine_number, current_mileage_km)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+          [
+            workshopId,
+            make,
+            model,
+            parsedYear,
+            cleanPlate,
+            bodyVin ? bodyVin.trim() : null,
+            bodyEngineNumber ? bodyEngineNumber.trim() : null,
+            parsedOdo,
+          ]
         );
         vehicleId = newVeh[0].id;
+      }
 
+      // Link ownership
+      await client.query(
+        `INSERT INTO customer_vehicle_ownerships (customer_id, vehicle_id)
+         VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [customerId, vehicleId]
+      );
+
+      // Record mileage event if odometer provided
+      if (parsedOdo !== null) {
         await client.query(
-          `INSERT INTO customer_vehicle_ownerships (customer_id, vehicle_id)
-           VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-          [customerId, vehicleId]
+          `INSERT INTO vehicle_mileage_events (vehicle_id, mileage_km, recorded_by)
+           VALUES ($1, $2, $3)`,
+          [vehicleId, parsedOdo, actorId]
         );
       }
 
       // 3. Resolve technician
       let technicianId = null;
-      if (technician) {
+      if (technician && technician !== 'Unassigned') {
         const { rows: techRows } = await client.query(
           `SELECT u.id FROM users u
            JOIN workshop_memberships m ON m.user_id = u.id AND m.workshop_id = $1
@@ -346,22 +459,40 @@ router.post('/', requirePermission('work_orders', 'create'), async (req, res, ne
         if (techRows.length > 0) technicianId = techRows[0].id;
       }
 
-      // 4. Create Work Order
+      // 4. Generate unique document sequence: [ORG]-MEC-YYYY-XXXX
       const sequenceRef = await getNextSequence({
-        dealershipId: req.dealershipId || workshopId,
+        dealershipId: req.dealershipId || req.membership?.dealership_id || workshopId,
         departmentCode: req.departmentCode || 'DEP-MEC',
         documentType: 'job_card',
         client,
       });
 
-      const dueTimestamp = due ? '2024-10-24T17:00:00+05:00' : null;
+      const dueTimestamp = due ? '2026-11-23T17:00:00+05:00' : null;
+      const normalizedPriority = (priority || 'normal').toLowerCase();
+
       const { rows: woRows } = await client.query(
         `INSERT INTO work_orders (
            workshop_id, customer_id, vehicle_id, technician_id,
-           status, priority, service_summary, internal_notes, due_at, created_by, job_reference
-         ) VALUES ($1, $2, $3, $4, 'checked_in', 'normal', $5, $6, $7, $8, $9)
+           status, priority, service_summary, customer_complaint,
+           internal_notes, odometer_in, fuel_level, due_at,
+           created_by, job_reference, department_code
+         ) VALUES ($1, $2, $3, $4, 'checked_in', $5, $6, $7, $8, $9, $10, $11, $12, $13, 'DEP-MEC')
          RETURNING id`,
-        [workshopId, customerId, vehicleId, technicianId, service || 'General Diagnostics', notes || null, dueTimestamp, actorId, sequenceRef]
+        [
+          workshopId,
+          customerId,
+          vehicleId,
+          technicianId,
+          ['low', 'normal', 'high', 'urgent'].includes(normalizedPriority) ? normalizedPriority : 'normal',
+          service || 'General Diagnostics',
+          customerComplaint || null,
+          notes || null,
+          parsedOdo,
+          fuelLevel || '1/2',
+          dueTimestamp,
+          actorId,
+          sequenceRef,
+        ]
       );
 
       const woId = woRows[0].id;
@@ -369,7 +500,7 @@ router.post('/', requirePermission('work_orders', 'create'), async (req, res, ne
       // 5. Initial status history
       await client.query(
         `INSERT INTO work_order_status_history (work_order_id, to_status, changed_by, notes)
-         VALUES ($1, 'checked_in', $2, 'Work order created and checked in')`,
+         VALUES ($1, 'checked_in', $2, 'Mechanical Job Card created and checked in')`,
         [woId, actorId]
       );
 
@@ -378,18 +509,32 @@ router.post('/', requirePermission('work_orders', 'create'), async (req, res, ne
         dbId: woId,
         jobReference: sequenceRef,
         customer,
+        customerId,
+        phone: phone || '',
         vehicle: vehicle || 'Unknown Vehicle',
-        plate: plate.toUpperCase(),
+        vehicleId,
+        plate: cleanPlate,
+        vin: bodyVin || '',
+        engineNumber: bodyEngineNumber || '',
         service: service || 'General Diagnostics',
         technician: technician || 'Ali Raza',
         status: 'Checked In',
-        priority: 'Normal',
+        priority: priority ? (priority.charAt(0).toUpperCase() + priority.slice(1).toLowerCase()) : 'Normal',
         due: due || '05:00 PM',
         amount: Number(amount) || 0,
+        odometer: parsedOdo || 45000,
+        fuelLevel: fuelLevel || '1/2',
+        customerComplaint: customerComplaint || '',
+        internalNotes: notes || '',
       };
     });
 
-    await logAudit(workshopId, actorId, 'CREATE_WORK_ORDER', 'work_order', result.dbId, { plate, customer });
+    await logAudit(workshopId, actorId, 'CREATE_WORK_ORDER', 'work_order', result.dbId, {
+      jobReference: result.jobReference,
+      plate: result.plate,
+      customer: result.customer,
+      odometer: result.odometer,
+    });
 
     res.status(201).json(result);
   } catch (err) {
@@ -413,7 +558,7 @@ router.post('/:id/transitions', requirePermission('work_orders', 'edit'), async 
 
     // Retrieve current status
     const { rows: currentRows } = await query(
-      `SELECT id, status, technician_id FROM work_orders WHERE workshop_id = $1 AND (id::text = $2 OR id = $2::uuid) LIMIT 1`,
+      `SELECT id, status, technician_id FROM work_orders WHERE workshop_id = $1 AND (id::text = $2 OR job_reference = $2) LIMIT 1`,
       [workshopId, id]
     );
 
@@ -486,7 +631,10 @@ router.patch('/:id', requirePermission('work_orders', 'edit'), async (req, res, 
     );
 
     let targetId = id;
-    if (id.startsWith('WO-')) {
+    const match = all.find(r => r.id === id || r.job_reference === id);
+    if (match) {
+      targetId = match.id;
+    } else if (id.startsWith('WO-')) {
       const idx = parseInt(id.replace(/\D/g, ''), 10) - 2038;
       if (idx >= 0 && idx < all.length) targetId = all[idx].id;
       else if (all.length > 0) targetId = all[0].id;
@@ -639,7 +787,10 @@ router.delete('/:id', async (req, res, next) => {
     );
 
     let targetId = id;
-    if (id.startsWith('WO-')) {
+    const match = all.find(r => r.id === id || r.job_reference === id);
+    if (match) {
+      targetId = match.id;
+    } else if (id.startsWith('WO-')) {
       const idx = parseInt(id.replace(/\D/g, ''), 10) - 2038;
       if (idx >= 0 && idx < all.length) targetId = all[idx].id;
       else if (all.length > 0) targetId = all[0].id;

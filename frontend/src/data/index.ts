@@ -48,8 +48,13 @@ export type Job = {
   id: string
   jobReference?: string
   customer: string
+  customerId?: string | null
+  phone?: string
   vehicle: string
+  vehicleId?: string | null
   plate: string
+  vin?: string
+  engineNumber?: string
   service: string
   technician: string
   status: string
@@ -57,6 +62,9 @@ export type Job = {
   due: string
   amount: number
   internalNotes?: string
+  customerComplaint?: string
+  odometer?: number
+  fuelLevel?: string
   inspectionChecks?: string[]
   completionChecks?: string[]
   inspectionConditions?: Record<string, string>
@@ -110,6 +118,7 @@ export const directories: Record<
       "Customer",
       "Year",
       "Mileage",
+      "Engine Number",
       "Last service",
     ],
     action: "Add Vehicle",
