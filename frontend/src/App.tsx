@@ -628,7 +628,11 @@ function AppContent() {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault()
-        searchRef.current?.focus()
+        if (searchRef.current && searchRef.current.offsetParent !== null) {
+          searchRef.current.focus()
+        } else {
+          setModal("search")
+        }
       }
     }
     window.addEventListener("keydown", handler)
@@ -658,8 +662,14 @@ function AppContent() {
   const open = (name: string) => setModal(name)
 
   const queryResults =
-    search.length > 1
+    search.trim().length > 0
       ? [
+          ...filteredNavGroups.flatMap((g) =>
+            g.items.map(([label, path]) => ({
+              text: `Page · ${label}`,
+              path,
+            })),
+          ),
           ...bookings.map((b) => ({
             text: `${b.id} · ${b.customer} · ${b.plate}`,
             path: "/bookings",
@@ -677,8 +687,8 @@ function AppContent() {
             path: "/vehicles",
           })),
         ]
-          .filter((r) => r.text.toLowerCase().includes(search.toLowerCase()))
-          .slice(0, 7)
+          .filter((r) => r.text.toLowerCase().includes(search.trim().toLowerCase()))
+          .slice(0, 8)
       : []
 
   const updateDirectory = async (key: string, row: Row) => {
@@ -1017,6 +1027,13 @@ function AppContent() {
                 )}
               </select>
             </div>
+            <button
+              className="icon-btn mobile-toggle"
+              onClick={() => open("search")}
+              aria-label="Search records"
+            >
+              <Search size={17} />
+            </button>
             <button
               className="icon-btn"
               onClick={() => open("help")}
@@ -1622,6 +1639,43 @@ function AppContent() {
             </div>
           </Modal>
         )
+      )}
+      {modal === "search" && (
+        <Modal title="Search Workshop" onClose={() => setModal("")}>
+          <div className="form">
+            <label>
+              Search bookings, work orders, customers, vehicles, or pages
+              <input
+                autoFocus
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Type to search..."
+              />
+            </label>
+            {queryResults.length > 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "260px", overflowY: "auto" }}>
+                {queryResults.map((r, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ justifyContent: "space-between", width: "100%" }}
+                    onClick={() => {
+                      navigate(r.path)
+                      setSearch("")
+                      setModal("")
+                    }}
+                  >
+                    <span>{r.text}</span>
+                    <ArrowUpRight size={14} />
+                  </button>
+                ))}
+              </div>
+            ) : search.trim() ? (
+              <p className="muted">No matching records or pages found.</p>
+            ) : null}
+          </div>
+        </Modal>
       )}
       {["notifications", "account", "help", "workshop"].includes(modal) && (
         <Modal

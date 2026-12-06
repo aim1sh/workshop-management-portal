@@ -259,19 +259,18 @@ router.get('/:id', requirePermission('work_orders', 'view'), async (req, res, ne
       [workshopId]
     );
 
-    let match = null;
-    let index = 0;
-    if (id.startsWith('WO-')) {
+    let match = all.find(
+      (r) => r.id === id || (r.job_reference && r.job_reference.toUpperCase() === id.toUpperCase()),
+    );
+    let index = match ? all.indexOf(match) : 0;
+    if (!match && id.startsWith('WO-')) {
       const idx = parseInt(id.replace(/\D/g, ''), 10) - 2038;
       if (idx >= 0 && idx < all.length) {
         match = all[idx];
         index = idx;
       }
-    } else {
-      match = all.find(r => r.id === id);
     }
 
-    if (!match && all.length > 0) match = all[0];
     if (!match) throw new NotFoundError('Work Order');
 
     res.json(formatWorkOrder(match, index));
@@ -481,16 +480,21 @@ router.patch('/:id', requirePermission('work_orders', 'edit'), async (req, res, 
     const { status, technician, priority, notes, service, customer, plate, due, amount } = req.body;
 
     const { rows: all } = await query(
-      `SELECT id, status FROM work_orders WHERE workshop_id = $1 ORDER BY created_at DESC`,
+      `SELECT id, status, job_reference FROM work_orders WHERE workshop_id = $1 ORDER BY created_at DESC`,
       [workshopId]
     );
 
-    let targetId = id;
-    if (id.startsWith('WO-')) {
+    let targetRow = all.find(
+      (r) => r.id === id || (r.job_reference && r.job_reference.toUpperCase() === id.toUpperCase()),
+    );
+    if (!targetRow && id.startsWith('WO-')) {
       const idx = parseInt(id.replace(/\D/g, ''), 10) - 2038;
-      if (idx >= 0 && idx < all.length) targetId = all[idx].id;
-      else if (all.length > 0) targetId = all[0].id;
+      if (idx >= 0 && idx < all.length) targetRow = all[idx];
     }
+    if (!targetRow) {
+      throw new NotFoundError('Work Order');
+    }
+    const targetId = targetRow.id;
 
     const userRole = (
       req.headers['x-user-role'] ||
@@ -538,18 +542,47 @@ router.patch('/:id', requirePermission('work_orders', 'edit'), async (req, res, 
       });
     }
 
-    // Direct update for Service Advisor, Manager, Director, Owner
+    // Direct update for Service Advisor, Manager, Director, Owner (with state machine validation)
     if (status) {
       const dbStatus = FRONTEND_TO_DB_STATUS[status.toLowerCase()] || status.toLowerCase().replace(/[\s-]/g, '_');
-      await query(
-        `UPDATE work_orders SET status = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
-        [dbStatus, targetId, workshopId]
-      );
-      await query(
-        `INSERT INTO work_order_status_history (work_order_id, to_status, changed_by, notes)
-         VALUES ($1, $2, $3, $4)`,
-        [targetId, dbStatus, actorId, `Direct status update to ${status}`]
-      );
+      const VALID_WO_TRANSITIONS = {
+        checked_in: ['inspection', 'waiting_for_parts'],
+        inspection: ['awaiting_approval', 'ready_to_start', 'waiting_for_parts'],
+        awaiting_approval: ['ready_to_start', 'waiting_for_parts'],
+        waiting_for_parts: ['inspection', 'awaiting_approval', 'ready_to_start', 'in_progress'],
+        ready_to_start: ['in_progress', 'waiting_for_parts'],
+        in_progress: ['quality_check', 'waiting_for_parts'],
+        quality_check: ['ready_for_pickup', 'in_progress'],
+        ready_for_pickup: ['delivered'],
+        delivered: [],
+      };
+
+      if (targetRow.status !== dbStatus) {
+        const allowed = VALID_WO_TRANSITIONS[targetRow.status] || [];
+        if (!allowed.includes(dbStatus)) {
+          throw new BusinessRuleError(
+            `Invalid work order status transition from '${targetRow.status}' to '${dbStatus}'.`
+          );
+        }
+        if (targetRow.status === 'awaiting_approval' && dbStatus === 'ready_to_start') {
+          const { rows: estRows } = await query(
+            `SELECT status FROM estimates WHERE work_order_id = $1`,
+            [targetId]
+          );
+          if (estRows.length > 0 && estRows[0].status !== 'approved') {
+            throw new BusinessRuleError('Cannot proceed to Ready to Start: estimate requires customer approval.');
+          }
+        }
+        await query(
+          `UPDATE work_orders SET status = $1, updated_at = NOW() WHERE id = $2 AND workshop_id = $3`,
+          [dbStatus, targetId, workshopId]
+        );
+        await query(
+          `INSERT INTO work_order_status_history (work_order_id, from_status, to_status, changed_by, notes)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [targetId, targetRow.status, dbStatus, actorId, `Status transitioned to ${status}`]
+        );
+      }
     }
 
     if (priority) {
@@ -634,16 +667,21 @@ router.delete('/:id', async (req, res, next) => {
     }
 
     const { rows: all } = await query(
-      `SELECT id, status FROM work_orders WHERE workshop_id = $1 ORDER BY created_at DESC`,
+      `SELECT id, status, job_reference FROM work_orders WHERE workshop_id = $1 ORDER BY created_at DESC`,
       [workshopId]
     );
 
-    let targetId = id;
-    if (id.startsWith('WO-')) {
+    let targetRow = all.find(
+      (r) => r.id === id || (r.job_reference && r.job_reference.toUpperCase() === id.toUpperCase()),
+    );
+    if (!targetRow && id.startsWith('WO-')) {
       const idx = parseInt(id.replace(/\D/g, ''), 10) - 2038;
-      if (idx >= 0 && idx < all.length) targetId = all[idx].id;
-      else if (all.length > 0) targetId = all[0].id;
+      if (idx >= 0 && idx < all.length) targetRow = all[idx];
     }
+    if (!targetRow) {
+      throw new NotFoundError('Work Order');
+    }
+    const targetId = targetRow.id;
 
     // Capture work order snapshot for audit trail before deletion
     const { rows: woSnapshot } = await query(
