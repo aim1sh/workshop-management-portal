@@ -125,5 +125,84 @@ router.patch('/', validate(updateOrgSchema), async (req, res, next) => {
   }
 });
 
+// GET /api/organization/settings - Load persisted workshop profile & tab settings
+router.get('/settings', async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const [wsRes, setRes] = await Promise.all([
+      query(`SELECT id, name, city, address, phone, email FROM workshops WHERE id = $1`, [workshopId]),
+      query(`SELECT key, value FROM workshop_settings WHERE workshop_id = $1`, [workshopId]),
+    ]);
+    if (wsRes.rows.length === 0) throw new NotFoundError('Workshop');
+
+    const ws = wsRes.rows[0];
+    const stored = {};
+    for (const row of setRes.rows) {
+      stored[row.key] = row.value;
+    }
+    if (!stored['Workshop profile']) {
+      stored['Workshop profile'] = {
+        '0': ws.name || 'AutoCare Workshop',
+        '1': ws.phone || '',
+        '2': ws.email || '',
+        '3': ws.address || '',
+      };
+    }
+
+    res.json({ workshop: ws, settings: stored });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/organization/settings - Persist workshop profile & settings tabs
+router.patch('/settings', async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const role = req.membership?.roleCode || req.membership?.role;
+    if (role && !['owner', 'manager', 'director'].includes(String(role).toLowerCase())) {
+      throw new ForbiddenError('Only Workshop Owner, Director, or Manager may update settings.');
+    }
+
+    const { tab, values } = req.body || {};
+    if (!tab || !values || typeof values !== 'object') {
+      return res.status(400).json({ error: 'tab and values object are required.' });
+    }
+
+    if (tab === 'Workshop profile') {
+      const name = values['0'] ? String(values['0']).trim() : null;
+      const phone = values['1'] !== undefined ? String(values['1']).trim() : null;
+      const email = values['2'] !== undefined ? String(values['2']).trim() : null;
+      const address = values['3'] !== undefined ? String(values['3']).trim() : null;
+      await query(
+        `UPDATE workshops
+         SET name = COALESCE($2, name),
+             phone = COALESCE($3, phone),
+             email = COALESCE($4, email),
+             address = COALESCE($5, address),
+             updated_at = NOW()
+         WHERE id = $1`,
+        [workshopId, name || null, phone, email, address]
+      );
+    }
+
+    await query(
+      `INSERT INTO workshop_settings (workshop_id, key, value, updated_at)
+       VALUES ($1, $2, $3::jsonb, NOW())
+       ON CONFLICT (workshop_id, key)
+       DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [workshopId, String(tab), JSON.stringify(values)]
+    );
+
+    const { rows: allRows } = await query(`SELECT key, value FROM workshop_settings WHERE workshop_id = $1`, [workshopId]);
+    const merged = {};
+    for (const r of allRows) merged[r.key] = r.value;
+
+    res.json({ success: true, message: `${tab} saved to PostgreSQL.`, settings: merged });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;
 

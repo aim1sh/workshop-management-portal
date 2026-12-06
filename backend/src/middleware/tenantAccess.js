@@ -74,8 +74,13 @@ export async function requireTenantActive(req, res, next) {
 export function requireModule(moduleKey) {
   return async (req, res, next) => {
     try {
-      if (!req.user || req.user.isPlatformAdmin) {
+      if (!req.user) {
         return next();
+      }
+      if (req.user.isPlatformAdmin) {
+        const err = new ForbiddenError('Platform Super Admin accounts are separated from tenant operational workspaces.');
+        err.code = 'PLATFORM_ADMIN_NO_TENANT_ACCESS';
+        return next(err);
       }
       if (!req.tenantCapabilities) {
         await new Promise((resolve, reject) => {
@@ -104,8 +109,13 @@ export function requireModule(moduleKey) {
 export function requireFeature(featureKey) {
   return async (req, res, next) => {
     try {
-      if (!req.user || req.user.isPlatformAdmin) {
+      if (!req.user) {
         return next();
+      }
+      if (req.user.isPlatformAdmin) {
+        const err = new ForbiddenError('Platform Super Admin accounts are separated from tenant operational workspaces.');
+        err.code = 'PLATFORM_ADMIN_NO_TENANT_ACCESS';
+        return next(err);
       }
       if (!req.tenantCapabilities) {
         await new Promise((resolve, reject) => {

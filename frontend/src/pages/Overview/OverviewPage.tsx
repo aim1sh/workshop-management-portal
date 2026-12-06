@@ -51,12 +51,42 @@ export function Revenue({
   const effectivePeriod = periodProp || period
   const finance = financeSummary(invoices, effectivePeriod === "Today")
   const chartTotal = view === "Collected" ? finance.collected : finance.invoiced
-  const chartStep = chartTotal > 10000 ? 25000 : 10000
+
+  // Group issued invoices across Mon..Sun based on their actual date
+  const dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  const dailyTotals = [0, 0, 0, 0, 0, 0, 0]
+  const activeInvoices = invoices.filter(
+    (r) => !["Draft", "Void", "Voided"].includes(String(r.Status)),
+  )
+  for (const r of activeInvoices) {
+    const rawAmt =
+      view === "Collected"
+        ? r.Paid !== undefined && r.Paid !== null && r.Paid !== ""
+          ? Number(String(r.Paid).replace(/[^0-9.]/g, "") || 0)
+          : String(r.Status).toLowerCase() === "paid"
+            ? Number(String(r.Amount || 0).replace(/[^0-9.]/g, "") || 0)
+            : 0
+        : Number(String(r.Amount || 0).replace(/[^0-9.]/g, "") || 0)
+
+    const dateStr = String(r.date || r.Issued || "")
+    const parsed = dateStr ? new Date(dateStr) : null
+    const dayIdx =
+      parsed && !isNaN(parsed.getTime())
+        ? (parsed.getDay() + 6) % 7
+        : (new Date().getDay() + 6) % 7
+    dailyTotals[dayIdx] += rawAmt
+  }
+
+  const maxDayVal = Math.max(0, ...dailyTotals)
+  const chartStep = maxDayVal > 10000 ? 25000 : 10000
   const chartMax = Math.max(
     chartStep,
-    Math.ceil(chartTotal / chartStep) * chartStep,
+    Math.ceil(maxDayVal / chartStep) * chartStep,
   )
-  const values = [0, 0, 0, (chartTotal / chartMax) * 100, 0, 0, 0]
+  const todayColIdx = (new Date().getDay() + 6) % 7
+  const values = dailyTotals.map((val) =>
+    chartMax > 0 ? Math.min(100, (val / chartMax) * 100) : 0,
+  )
 
   return (
     <div className="card revenue-card">
@@ -114,13 +144,15 @@ export function Revenue({
           </div>
           <div className="bars">
             {values.map((v, i) => (
-              <div className="bar-column" key={i}>
+              <div
+                className="bar-column"
+                key={i}
+                title={`${dayNames[i]}: PKR ${dailyTotals[i].toLocaleString("en-PK")}`}
+              >
                 <div className="bar-pair" style={{ height: `${v}%` }}>
-                  <span className={`bar-solid ${i === 3 ? "current" : ""}`} />
+                  <span className={`bar-solid ${i === todayColIdx ? "current" : ""}`} />
                 </div>
-                <small>
-                  {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][i]}
-                </small>
+                <small>{dayNames[i]}</small>
               </div>
             ))}
           </div>

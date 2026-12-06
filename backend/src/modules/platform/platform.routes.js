@@ -13,6 +13,7 @@ import {
   applyTenantCapabilityUpdates,
   previewEditionChange,
 } from './tenantCapabilities.js';
+import platformPortalRoutes from './platformPortal.routes.js';
 
 const router = Router();
 
@@ -22,23 +23,52 @@ router.use(requirePlatformAdmin);
 // GET /api/platform/overview
 router.get('/overview', async (req, res, next) => {
   try {
-    const [dlStats, wsRows, userRows, woRows, edRows, recentAudit] = await Promise.all([
-      query(`
-        SELECT
+    const { from = '', to = '', edition = 'all' } = req.query;
+    const filterParams = [];
+    const filterConds = [];
+    if (from) {
+      filterParams.push(String(from));
+      filterConds.push(`d.created_at >= $${filterParams.length}::timestamptz`);
+    }
+    if (to) {
+      filterParams.push(`${String(to)}T23:59:59.999Z`);
+      filterConds.push(`d.created_at <= $${filterParams.length}::timestamptz`);
+    }
+    if (edition !== 'all') {
+      filterParams.push(String(edition));
+      filterConds.push(`pe.key = $${filterParams.length}`);
+    }
+    const dlWhere = filterConds.length > 0 ? `WHERE ${filterConds.join(' AND ')}` : '';
+
+    const [dlStats, wsRows, userRows, woRows, edRows, recentAudit, recentTenants, attentionRows, growthRows] = await Promise.all([
+      query(
+        `SELECT
           COUNT(*)::int AS total_dealerships,
-          COUNT(*) FILTER (WHERE COALESCE(status, CASE WHEN is_active THEN 'active' ELSE 'suspended' END) = 'active')::int AS active_dealerships,
-          COUNT(*) FILTER (WHERE COALESCE(status, CASE WHEN is_active THEN 'active' ELSE 'suspended' END) = 'suspended')::int AS suspended_dealerships,
-          COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_dealerships,
-          COUNT(*) FILTER (WHERE status = 'archived')::int AS archived_dealerships,
-          COUNT(*) FILTER (WHERE subscription_status = 'past_due')::int AS past_due_subscriptions,
-          COUNT(*) FILTER (WHERE subscription_status = 'trial')::int AS trial_subscriptions
-        FROM dealerships
-      `),
+          COUNT(*) FILTER (WHERE COALESCE(d.status, CASE WHEN d.is_active THEN 'active' ELSE 'suspended' END) = 'active')::int AS active_dealerships,
+          COUNT(*) FILTER (WHERE COALESCE(d.status, CASE WHEN d.is_active THEN 'active' ELSE 'suspended' END) = 'suspended')::int AS suspended_dealerships,
+          COUNT(*) FILTER (WHERE d.status = 'pending')::int AS pending_dealerships,
+          COUNT(*) FILTER (WHERE d.status = 'archived')::int AS archived_dealerships,
+          COUNT(*) FILTER (WHERE d.subscription_status = 'active')::int AS active_subscriptions,
+          COUNT(*) FILTER (WHERE d.subscription_status = 'past_due')::int AS past_due_subscriptions,
+          COUNT(*) FILTER (WHERE d.subscription_status = 'trial')::int AS trial_subscriptions,
+          COUNT(*) FILTER (WHERE d.subscription_status = 'expired')::int AS expired_subscriptions,
+          COUNT(*) FILTER (WHERE d.subscription_status = 'cancelled')::int AS cancelled_subscriptions
+        FROM dealerships d
+        LEFT JOIN product_editions pe ON pe.id = d.edition_id
+        ${dlWhere}`,
+        filterParams
+      ),
       query(`SELECT COUNT(*)::int AS count FROM workshops`),
-      query(`SELECT COUNT(*)::int AS count FROM users WHERE is_active = true`),
+      query(
+        `SELECT
+          COUNT(*) FILTER (WHERE is_active = TRUE)::int AS count,
+          COUNT(*) FILTER (WHERE is_platform_admin = TRUE)::int AS platform_admins,
+          COUNT(*) FILTER (WHERE is_platform_admin = FALSE AND is_active = TRUE)::int AS tenant_users
+         FROM users`
+      ),
       query(`SELECT COUNT(*)::int AS count FROM work_orders WHERE status NOT IN ('delivered', 'cancelled')`),
       query(`
-        SELECT pe.key, pe.name, COUNT(d.id)::int AS count
+        SELECT pe.id, pe.key, pe.name, COUNT(d.id)::int AS count
         FROM product_editions pe
         LEFT JOIN dealerships d ON d.edition_id = pe.id
         WHERE pe.is_active = TRUE
@@ -46,15 +76,41 @@ router.get('/overview', async (req, res, next) => {
         ORDER BY pe.is_system DESC, pe.name ASC
       `),
       query(`
-        SELECT a.id, a.action, a.entity_type, a.entity_id, a.created_at,
+        SELECT a.id, a.action, a.entity_type, a.entity_id, a.dealership_id, a.created_at,
                d.name AS dealership_name, d.code AS dealership_code,
                u.full_name AS actor_name
         FROM audit_log a
-        LEFT JOIN dealerships d ON d.id = a.dealership_id
+        LEFT JOIN dealerships d ON d.id = COALESCE(a.dealership_id, (SELECT w2.dealership_id FROM workshops w2 WHERE w2.id = a.workshop_id))
         LEFT JOIN users u ON u.id = a.user_id
-        WHERE a.workshop_id IS NULL OR a.action LIKE 'PLATFORM_%'
         ORDER BY a.created_at DESC
+        LIMIT 12
+      `),
+      query(`
+        SELECT d.id, d.name, d.code, d.city, d.status, d.subscription_status, d.created_at,
+               pe.key AS edition_key, pe.name AS edition_name
+        FROM dealerships d
+        LEFT JOIN product_editions pe ON pe.id = d.edition_id
+        ORDER BY d.created_at DESC
+        LIMIT 6
+      `),
+      query(`
+        SELECT d.id, d.name, d.code, d.city, d.status, d.subscription_status, d.suspension_reason, d.past_due_since, d.trial_ends_at,
+               pe.name AS edition_name
+        FROM dealerships d
+        LEFT JOIN product_editions pe ON pe.id = d.edition_id
+        WHERE d.status IN ('suspended', 'pending')
+           OR d.subscription_status IN ('past_due', 'expired', 'cancelled')
+           OR (d.subscription_status = 'trial' AND d.trial_ends_at IS NOT NULL AND d.trial_ends_at <= NOW() + INTERVAL '7 days')
+        ORDER BY d.updated_at DESC
         LIMIT 10
+      `),
+      query(`
+        SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS period,
+               COUNT(*)::int AS registrations
+        FROM dealerships
+        GROUP BY 1
+        ORDER BY 1 ASC
+        LIMIT 12
       `),
     ]);
 
@@ -65,11 +121,26 @@ router.get('/overview', async (req, res, next) => {
       suspendedDealerships: s.suspended_dealerships || 0,
       pendingDealerships: s.pending_dealerships || 0,
       archivedDealerships: s.archived_dealerships || 0,
+      activeSubscriptions: s.active_subscriptions || 0,
       pastDueSubscriptions: s.past_due_subscriptions || 0,
       trialSubscriptions: s.trial_subscriptions || 0,
+      expiredSubscriptions: s.expired_subscriptions || 0,
+      cancelledSubscriptions: s.cancelled_subscriptions || 0,
+      subscriptionDistribution: [
+        { status: 'active', label: 'Active', count: s.active_subscriptions || 0 },
+        { status: 'trial', label: 'Trial', count: s.trial_subscriptions || 0 },
+        { status: 'past_due', label: 'Past Due', count: s.past_due_subscriptions || 0 },
+        { status: 'expired', label: 'Expired', count: s.expired_subscriptions || 0 },
+        { status: 'cancelled', label: 'Cancelled', count: s.cancelled_subscriptions || 0 },
+      ],
       businessesByEdition: edRows.rows,
+      growthSeries: growthRows.rows,
+      recentTenants: recentTenants.rows,
+      businessesRequiringAttention: attentionRows.rows,
       totalWorkshops: wsRows.rows[0]?.count || 0,
       totalActiveUsers: userRows.rows[0]?.count || 0,
+      totalPlatformAdmins: userRows.rows[0]?.platform_admins || 0,
+      totalTenantUsers: userRows.rows[0]?.tenant_users || 0,
       totalActiveWorkOrders: woRows.rows[0]?.count || 0,
       recentPlatformEvents: recentAudit.rows,
     });
@@ -81,15 +152,17 @@ router.get('/overview', async (req, res, next) => {
 // GET /api/platform/editions
 router.get('/editions', async (req, res, next) => {
   try {
+    const includeInactive = req.query.includeInactive === 'true';
     const { rows: editions } = await query(`
       SELECT pe.id, pe.key, pe.name, pe.description, pe.is_system, pe.is_template, pe.is_active, pe.default_user_limit,
+             pe.created_at, pe.updated_at,
              COUNT(em.id) FILTER (WHERE em.availability = 'included')::int AS included_module_count,
              COUNT(em.id) FILTER (WHERE em.availability = 'optional')::int AS optional_module_count,
              COUNT(DISTINCT d.id)::int AS business_count
       FROM product_editions pe
       LEFT JOIN edition_modules em ON em.edition_id = pe.id
       LEFT JOIN dealerships d ON d.edition_id = pe.id
-      WHERE pe.is_active = TRUE
+      ${includeInactive ? '' : 'WHERE pe.is_active = TRUE'}
       GROUP BY pe.id
       ORDER BY pe.is_system DESC, pe.name ASC
     `);
@@ -124,7 +197,7 @@ router.get('/editions', async (req, res, next) => {
 // GET /api/platform/tenants
 router.get('/tenants', async (req, res, next) => {
   try {
-    const { status, edition, subscriptionStatus, search } = req.query;
+    const { status, edition, subscriptionStatus, businessType, search, sortBy = 'created_at', sortDir = 'asc', limit, offset } = req.query;
     const conditions = [];
     const params = [];
 
@@ -140,31 +213,61 @@ router.get('/tenants', async (req, res, next) => {
       params.push(String(subscriptionStatus));
       conditions.push(`d.subscription_status = $${params.length}`);
     }
+    if (businessType && businessType !== 'all') {
+      params.push(String(businessType));
+      conditions.push(`d.business_type = $${params.length}`);
+    }
     if (search && String(search).trim()) {
       params.push(`%${String(search).trim()}%`);
       conditions.push(`(d.name ILIKE $${params.length} OR d.code ILIKE $${params.length} OR d.city ILIKE $${params.length})`);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const sortCols = {
+      name: 'd.name',
+      code: 'd.code',
+      created_at: 'd.created_at',
+      status: 'd.status',
+      subscription_status: 'd.subscription_status',
+      user_count: 'user_count',
+    };
+    const orderCol = sortCols[String(sortBy)] || 'd.created_at';
+    const orderDir = String(sortDir).toLowerCase() === 'desc' ? 'DESC' : 'ASC';
+
+    const countRes = await query(
+      `SELECT COUNT(*)::int AS cnt FROM dealerships d LEFT JOIN product_editions pe ON pe.id = d.edition_id ${whereClause}`,
+      params
+    );
+
+    const pagParams = [...params];
+    let limitSql = '';
+    if (limit) {
+      pagParams.push(Math.min(parseInt(limit, 10) || 50, 200));
+      pagParams.push(Math.max(parseInt(offset, 10) || 0, 0));
+      limitSql = `LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    }
 
     const { rows: dealerships } = await query(
       `SELECT
-         d.id, d.name, d.code, d.city, d.address, d.phone, d.email, d.ntn, d.strn, d.is_active,
+         d.id, d.name, d.code, d.city, d.country, d.business_type, d.subscription_plan,
+         d.address, d.phone, d.email, d.ntn, d.strn, d.is_active,
          COALESCE(d.status, CASE WHEN d.is_active THEN 'active' ELSE 'suspended' END) AS status,
          d.subscription_status, d.grace_period_days, d.past_due_since, d.grace_extended_until,
          d.restricted_access_policy, d.user_limit_override, d.trial_ends_at, d.subscription_ends_at,
          d.suspended_at, d.suspension_reason, d.archived_at, d.config_notes, d.created_at,
          pe.id AS edition_id, pe.key AS edition_key, pe.name AS edition_name,
          COUNT(DISTINCT w.id)::int AS workshop_count,
-         COUNT(DISTINCT m.user_id) FILTER (WHERE m.is_active = TRUE)::int AS user_count
+         COUNT(DISTINCT m.user_id) FILTER (WHERE m.is_active = TRUE)::int AS user_count,
+         (SELECT MAX(a.created_at) FROM audit_log a WHERE a.dealership_id = d.id OR a.workshop_id = ANY(ARRAY_AGG(w.id))) AS last_activity_at
        FROM dealerships d
        LEFT JOIN product_editions pe ON pe.id = d.edition_id
        LEFT JOIN workshops w ON w.dealership_id = d.id
        LEFT JOIN workshop_memberships m ON m.workshop_id = w.id
        ${whereClause}
        GROUP BY d.id, pe.id
-       ORDER BY d.created_at ASC`,
-      params
+       ORDER BY ${orderCol} ${orderDir}
+       ${limitSql}`,
+      pagParams
     );
 
     const { rows: workshops } = await query(`
@@ -188,7 +291,7 @@ router.get('/tenants', async (req, res, next) => {
       })
     );
 
-    res.json({ total: tenants.length, items: tenants });
+    res.json({ total: countRes.rows[0]?.cnt ?? tenants.length, items: tenants });
   } catch (err) {
     next(err);
   }
@@ -197,6 +300,8 @@ router.get('/tenants', async (req, res, next) => {
 const onboardTenantSchema = z.object({
   dealershipName: z.string().min(3),
   dealershipCode: z.string().min(2).max(20).toUpperCase(),
+  businessType: z.string().optional().default('independent_workshop'),
+  country: z.string().optional().default('Pakistan'),
   city: z.string().min(2),
   address: z.string().optional().default(''),
   phone: z.string().optional().default(''),
@@ -204,15 +309,80 @@ const onboardTenantSchema = z.object({
   directorName: z.string().min(2),
   directorEmail: z.string().email(),
   directorPassword: z.string().min(8),
-  editionKey: z.enum(['dealer', 'workshop', 'erp', 'custom']).optional().default('workshop'),
+  editionKey: z.string().min(2).optional().default('workshop'),
+  subscriptionPlan: z.string().optional().default('standard'),
   status: z.enum(['active', 'pending']).optional().default('active'),
-  subscriptionStatus: z.enum(['trial', 'active']).optional().default('active'),
+  subscriptionStatus: z.enum(['trial', 'active', 'past_due', 'cancelled', 'expired']).optional().default('active'),
   gracePeriodDays: z.number().int().min(0).max(90).optional().default(7),
   restrictedAccessPolicy: z.enum(['warn_only', 'read_only', 'suspended']).optional().default('warn_only'),
   userLimitOverride: z.number().int().positive().nullable().optional().default(null),
   trialDays: z.number().int().min(1).max(365).optional(),
+  subscriptionEndsAt: z.string().nullable().optional(),
   enabledModules: z.array(z.string()).optional(),
+  moduleOverrides: z.array(
+    z.object({
+      moduleKey: z.string().min(1),
+      isEnabled: z.boolean(),
+      explicitGrant: z.boolean().optional().default(false),
+    })
+  ).optional(),
+  featureOverrides: z.array(
+    z.object({
+      featureKey: z.string().min(1),
+      isEnabled: z.boolean(),
+    })
+  ).optional(),
+  pageOverrides: z.array(
+    z.object({
+      pageKey: z.string().min(1),
+      isVisible: z.boolean(),
+      customLabel: z.string().nullable().optional(),
+      customGroup: z.string().nullable().optional(),
+      sortOrder: z.number().int().nullable().optional(),
+    })
+  ).optional(),
   configNotes: z.string().optional().default(''),
+});
+
+// POST /api/platform/tenants/validate - Pre-validate uniqueness before creation
+router.post('/tenants/validate', async (req, res, next) => {
+  try {
+    const { dealershipCode, email, directorEmail } = req.body || {};
+    const errors = {};
+    const warnings = [];
+
+    if (dealershipCode && String(dealershipCode).trim()) {
+      const code = String(dealershipCode).trim().toUpperCase();
+      const { rows } = await query(`SELECT id, name FROM dealerships WHERE UPPER(code) = $1`, [code]);
+      if (rows.length > 0) {
+        errors.dealershipCode = `Business code '${code}' is already in use by ${rows[0].name}.`;
+      }
+    }
+
+    if (email && String(email).trim()) {
+      const bizEmail = String(email).trim().toLowerCase();
+      const { rows } = await query(`SELECT id, name, code FROM dealerships WHERE LOWER(email) = $1`, [bizEmail]);
+      if (rows.length > 0) {
+        warnings.push(`Business email '${bizEmail}' is already associated with ${rows[0].name} (${rows[0].code}).`);
+      }
+    }
+
+    if (directorEmail && String(directorEmail).trim()) {
+      const admEmail = String(directorEmail).trim().toLowerCase();
+      const { rows } = await query(`SELECT id, full_name, is_platform_admin FROM users WHERE LOWER(email) = $1`, [admEmail]);
+      if (rows.length > 0) {
+        if (rows[0].is_platform_admin) {
+          errors.directorEmail = `Email '${admEmail}' belongs to a Platform Super Admin and cannot be assigned as a tenant administrator.`;
+        } else {
+          errors.directorEmail = `An account with email '${admEmail}' already exists (${rows[0].full_name}). Use a unique login email for the new business administrator.`;
+        }
+      }
+    }
+
+    res.json({ valid: Object.keys(errors).length === 0, errors, warnings });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // POST /api/platform/tenants - Onboard new tenant business
@@ -246,55 +416,136 @@ router.post('/tenants', async (req, res, next) => {
       const trialEndsAt = data.subscriptionStatus === 'trial'
         ? new Date(Date.now() + (data.trialDays || 14) * 24 * 60 * 60 * 1000)
         : null;
+      const pastDueSince = data.subscriptionStatus === 'past_due' ? new Date() : null;
 
       // 1. Create Dealership with Edition, Status & Subscription
       const { rows: dlRows } = await client.query(
         `INSERT INTO dealerships (
-           name, code, city, address, phone, email, is_active,
-           edition_id, status, subscription_status, grace_period_days,
-           restricted_access_policy, user_limit_override, trial_ends_at, config_notes
+           name, code, business_type, country, city, address, phone, email, is_active,
+           edition_id, subscription_plan, status, subscription_status, grace_period_days,
+           restricted_access_policy, user_limit_override, trial_ends_at, subscription_ends_at, past_due_since, config_notes
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-         RETURNING id, name, code, city, status, subscription_status`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+         RETURNING id, name, code, business_type, country, city, status, subscription_status, subscription_plan, created_at`,
         [
           data.dealershipName,
           data.dealershipCode,
+          data.businessType,
+          data.country,
           data.city,
           data.address,
           data.phone,
           data.email,
           data.status === 'active',
           edition.id,
+          data.subscriptionPlan,
           data.status,
           data.subscriptionStatus,
           data.gracePeriodDays,
           data.restrictedAccessPolicy,
           data.userLimitOverride,
           trialEndsAt,
+          data.subscriptionEndsAt || null,
+          pastDueSince,
           data.configNotes || null,
         ]
       );
       const dealership = dlRows[0];
 
-      // 2. Apply initial module selections if supplied (e.g. Custom edition or optional Growth modules)
-      if (Array.isArray(data.enabledModules) && data.enabledModules.length > 0) {
-        const { rows: modRows } = await client.query(
-          `SELECT m.id, m.key, m.is_core, COALESCE(em.availability, 'unavailable') AS availability
-           FROM platform_modules m
-           LEFT JOIN edition_modules em ON em.module_id = m.id AND em.edition_id = $1
-           WHERE m.key = ANY($2::text[])`,
-          [edition.id, data.enabledModules]
-        );
+      // 2. Apply initial module, feature & page overrides + server-side dependency validation
+      const { rows: allEdMods } = await client.query(
+        `SELECT m.id, m.key, m.name, m.is_core, m.depends_on,
+                COALESCE(em.availability, 'unavailable') AS availability,
+                COALESCE(em.default_enabled, FALSE) AS default_enabled
+         FROM platform_modules m
+         LEFT JOIN edition_modules em ON em.module_id = m.id AND em.edition_id = $1
+         WHERE m.is_active = TRUE`,
+        [edition.id]
+      );
+      const modByKey = new Map(allEdMods.map((m) => [m.key, m]));
+      const effectiveModMap = new Map(
+        allEdMods.map((m) => [m.key, Boolean(m.is_core || m.default_enabled)])
+      );
 
-        for (const m of modRows) {
-          if (m.is_core) continue;
+      // Legacy enabledModules array support
+      if (Array.isArray(data.enabledModules) && data.enabledModules.length > 0) {
+        for (const key of data.enabledModules) {
+          const m = modByKey.get(key);
+          if (!m || m.is_core) continue;
           const explicitGrant = m.availability === 'unavailable';
+          effectiveModMap.set(key, true);
           await client.query(
             `INSERT INTO tenant_module_overrides (dealership_id, module_id, is_enabled, explicit_grant, reason, updated_by)
              VALUES ($1, $2, TRUE, $3, $4, $5)
              ON CONFLICT (dealership_id, module_id)
              DO UPDATE SET is_enabled = TRUE, explicit_grant = EXCLUDED.explicit_grant, reason = EXCLUDED.reason, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
             [dealership.id, m.id, explicitGrant, 'Initial onboarding module selection', req.user.id]
+          );
+        }
+      }
+
+      // Structured moduleOverrides support (enable or disable)
+      if (Array.isArray(data.moduleOverrides) && data.moduleOverrides.length > 0) {
+        for (const ov of data.moduleOverrides) {
+          const m = modByKey.get(ov.moduleKey);
+          if (!m) throw new ValidationError(`Unknown module '${ov.moduleKey}'.`);
+          if (m.is_core && !ov.isEnabled) {
+            throw new BusinessRuleError(`Core module '${m.name}' cannot be disabled.`);
+          }
+          if (m.availability === 'unavailable' && ov.isEnabled && !ov.explicitGrant && edition.key !== 'custom') {
+            throw new BusinessRuleError(`Module '${m.name}' is not available in ${edition.name} without an explicit grant.`);
+          }
+          effectiveModMap.set(m.key, Boolean(ov.isEnabled));
+          const explicitGrant = Boolean(ov.explicitGrant || (m.availability === 'unavailable' && ov.isEnabled));
+          await client.query(
+            `INSERT INTO tenant_module_overrides (dealership_id, module_id, is_enabled, explicit_grant, reason, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (dealership_id, module_id)
+             DO UPDATE SET is_enabled = EXCLUDED.is_enabled, explicit_grant = EXCLUDED.explicit_grant, reason = EXCLUDED.reason, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+            [dealership.id, m.id, Boolean(ov.isEnabled), explicitGrant, 'Onboarding configuration', req.user.id]
+          );
+        }
+      }
+
+      // Enforce module dependencies server-side before committing
+      for (const m of allEdMods) {
+        if (!effectiveModMap.get(m.key)) continue;
+        for (const depKey of m.depends_on || []) {
+          if (!effectiveModMap.get(depKey)) {
+            const depName = modByKey.get(depKey)?.name || depKey;
+            throw new BusinessRuleError(
+              `Module '${m.name}' requires '${depName}' (${depKey}) to be enabled.`
+            );
+          }
+        }
+      }
+
+      // Optional feature overrides
+      if (Array.isArray(data.featureOverrides) && data.featureOverrides.length > 0) {
+        for (const fv of data.featureOverrides) {
+          const { rows: fRows } = await client.query(`SELECT id FROM platform_features WHERE key = $1`, [fv.featureKey]);
+          if (fRows.length === 0) continue;
+          await client.query(
+            `INSERT INTO tenant_feature_overrides (dealership_id, feature_id, is_enabled, explicit_grant, reason, updated_by)
+             VALUES ($1, $2, $3, FALSE, 'Onboarding configuration', $4)
+             ON CONFLICT (dealership_id, feature_id)
+             DO UPDATE SET is_enabled = EXCLUDED.is_enabled, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+            [dealership.id, fRows[0].id, Boolean(fv.isEnabled), req.user.id]
+          );
+        }
+      }
+
+      // Optional page overrides
+      if (Array.isArray(data.pageOverrides) && data.pageOverrides.length > 0) {
+        for (const pv of data.pageOverrides) {
+          const { rows: pRows } = await client.query(`SELECT id FROM platform_pages WHERE key = $1`, [pv.pageKey]);
+          if (pRows.length === 0) continue;
+          await client.query(
+            `INSERT INTO page_configurations (scope_type, dealership_id, page_id, custom_label, custom_group, sort_order, is_visible, updated_by, updated_at)
+             VALUES ('tenant', $1, $2, $3, $4, $5, $6, $7, NOW())
+             ON CONFLICT (dealership_id, page_id) WHERE scope_type = 'tenant'
+             DO UPDATE SET custom_label = EXCLUDED.custom_label, custom_group = EXCLUDED.custom_group, sort_order = EXCLUDED.sort_order, is_visible = EXCLUDED.is_visible, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+            [dealership.id, pRows[0].id, pv.customLabel || null, pv.customGroup ?? null, pv.sortOrder ?? null, Boolean(pv.isVisible), req.user.id]
           );
         }
       }
@@ -463,24 +714,27 @@ router.post('/tenants', async (req, res, next) => {
         );
       }
 
-      // 7. Create Director User and Membership
+      // 7. Create Director User and Membership (never elevate to platform admin, never reuse platform admin)
       const hash = bcryptjs.hashSync(data.directorPassword, 10);
-      let directorUserId;
+      const normalizedAdminEmail = data.directorEmail.toLowerCase().trim();
       const { rows: existingUser } = await client.query(
-        `SELECT id FROM users WHERE email = $1`,
-        [data.directorEmail]
+        `SELECT id, is_platform_admin FROM users WHERE LOWER(email) = $1`,
+        [normalizedAdminEmail]
       );
       if (existingUser.length > 0) {
-        directorUserId = existingUser[0].id;
-      } else {
-        const { rows: newUser } = await client.query(
-          `INSERT INTO users (full_name, email, password_hash, is_active)
-           VALUES ($1, $2, $3, true)
-           RETURNING id`,
-          [data.directorName, data.directorEmail, hash]
-        );
-        directorUserId = newUser[0].id;
+        if (existingUser[0].is_platform_admin) {
+          throw new ConflictError(`Email '${normalizedAdminEmail}' belongs to a Platform Super Admin and cannot be assigned as a tenant administrator.`);
+        }
+        throw new ConflictError(`An administrator account with email '${normalizedAdminEmail}' already exists.`);
       }
+
+      const { rows: newUser } = await client.query(
+        `INSERT INTO users (full_name, email, password_hash, is_active, is_platform_admin)
+         VALUES ($1, $2, $3, TRUE, FALSE)
+         RETURNING id`,
+        [data.directorName, normalizedAdminEmail, hash]
+      );
+      const directorUserId = newUser[0].id;
 
       await client.query(
         `INSERT INTO workshop_memberships (workshop_id, user_id, role, role_id, department_code, is_active)
@@ -591,18 +845,21 @@ router.get('/tenants/:id', async (req, res, next) => {
 
 const updateTenantSchema = z.object({
   name: z.string().min(2).optional(),
+  businessType: z.string().optional(),
+  country: z.string().optional(),
   city: z.string().min(2).optional(),
   address: z.string().optional(),
   phone: z.string().optional(),
   email: z.string().email().optional(),
   ntn: z.string().optional(),
   strn: z.string().optional(),
+  subscriptionPlan: z.string().optional(),
   subscriptionStatus: z.enum(['trial', 'active', 'past_due', 'cancelled', 'expired']).optional(),
   gracePeriodDays: z.number().int().min(0).max(90).optional(),
   restrictedAccessPolicy: z.enum(['warn_only', 'read_only', 'suspended']).optional(),
   userLimitOverride: z.number().int().positive().nullable().optional(),
-  trialEndsAt: z.string().datetime().nullable().optional(),
-  subscriptionEndsAt: z.string().datetime().nullable().optional(),
+  trialEndsAt: z.string().nullable().optional(),
+  subscriptionEndsAt: z.string().nullable().optional(),
   configNotes: z.string().nullable().optional(),
 });
 
@@ -625,12 +882,15 @@ router.patch('/tenants/:id', async (req, res, next) => {
 
       const columnMap = {
         name: 'name',
+        businessType: 'business_type',
+        country: 'country',
         city: 'city',
         address: 'address',
         phone: 'phone',
         email: 'email',
         ntn: 'ntn',
         strn: 'strn',
+        subscriptionPlan: 'subscription_plan',
         subscriptionStatus: 'subscription_status',
         gracePeriodDays: 'grace_period_days',
         restrictedAccessPolicy: 'restricted_access_policy',
@@ -1256,21 +1516,31 @@ router.post('/editions', async (req, res, next) => {
 router.patch('/editions/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { name, description, defaultUserLimit, moduleAssignments, featureAssignments } = req.body || {};
+    const { name, description, defaultUserLimit, isActive, moduleAssignments, featureAssignments } = req.body || {};
 
     await withTransaction(async (client) => {
       const { rows: edRows } = await client.query(`SELECT * FROM product_editions WHERE id = $1`, [id]);
       if (edRows.length === 0) throw new NotFoundError('Product Edition');
+      const edition = edRows[0];
 
-      if (name !== undefined || description !== undefined || defaultUserLimit !== undefined) {
+      if (isActive === false) {
+        if (edition.is_system) throw new BusinessRuleError(`System edition '${edition.name}' cannot be deactivated.`);
+        const { rows: activeBiz } = await client.query(`SELECT COUNT(*)::int AS cnt FROM dealerships WHERE edition_id = $1 AND status = 'active'`, [id]);
+        if ((activeBiz[0]?.cnt || 0) > 0) {
+          throw new BusinessRuleError(`Cannot deactivate '${edition.name}' while ${activeBiz[0].cnt} active business(es) are assigned to it.`);
+        }
+      }
+
+      if (name !== undefined || description !== undefined || defaultUserLimit !== undefined || isActive !== undefined) {
         await client.query(
           `UPDATE product_editions
            SET name = COALESCE($2, name),
                description = COALESCE($3, description),
                default_user_limit = CASE WHEN $4::boolean THEN $5 ELSE default_user_limit END,
+               is_active = COALESCE($6, is_active),
                updated_at = NOW()
            WHERE id = $1`,
-          [id, name ?? null, description ?? null, defaultUserLimit !== undefined, defaultUserLimit ?? null]
+          [id, name ?? null, description ?? null, defaultUserLimit !== undefined, defaultUserLimit ?? null, typeof isActive === 'boolean' ? isActive : null]
         );
       }
 
@@ -1448,5 +1718,27 @@ router.put('/tenants/:id/pages', async (req, res, next) => {
     next(err);
   }
 });
+
+// GET /api/platform/analytics - Business usage analytics across tenants
+router.get('/analytics', async (req, res, next) => {
+  try {
+    const { rows } = await query(`
+      SELECT d.id, d.code, d.name, pe.name AS edition_name, d.status, d.subscription_status,
+             (SELECT COUNT(*)::int FROM work_orders wo JOIN workshops w ON w.id = wo.workshop_id WHERE w.dealership_id = d.id) AS work_orders,
+             (SELECT COUNT(*)::int FROM invoices inv JOIN workshops w ON w.id = inv.workshop_id WHERE w.dealership_id = d.id) AS invoices,
+             (SELECT COUNT(*)::int FROM vehicle_sales_bookings vsb WHERE vsb.dealership_id = d.id) AS vehicle_bookings,
+             (SELECT COUNT(*)::int FROM insurance_claims icl WHERE icl.dealership_id = d.id) AS insurance_claims,
+             (SELECT COUNT(DISTINCT m.user_id)::int FROM workshop_memberships m JOIN workshops w ON w.id = m.workshop_id WHERE w.dealership_id = d.id AND m.is_active = TRUE) AS active_users
+      FROM dealerships d
+      LEFT JOIN product_editions pe ON pe.id = d.edition_id
+      ORDER BY d.code ASC
+    `);
+    res.json({ total: rows.length, items: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.use(platformPortalRoutes);
 
 export default router;

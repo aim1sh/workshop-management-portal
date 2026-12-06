@@ -117,15 +117,14 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
       setActiveDepartmentCode(account.departmentCode || "")
       setActiveWorkshopId(account.workshopId || null)
 
-      // 3. Authenticate through normal login endpoint with real credentials
+      // 3. Authenticate through demo-login endpoint when Quick Login is enabled
       const data = await fetchBackendApi<{
         token: string
         user: { id: string; name: string; email: string; role: string }
-      }>("auth/login", {
+      }>("auth/demo-login", {
         method: "POST",
         body: JSON.stringify({
           email: account.email,
-          password: account.demoPassword || "DemoPassword123!",
         }),
       })
 
@@ -152,6 +151,10 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
         setError(
           `Cannot connect to backend server at ${BACKEND_API_URL}. Please ensure the backend is running: cd backend && npm run migrate && npm run seed:demo && npm start`
         )
+      } else if (msg.toLowerCase().includes("invalid email or password")) {
+        setEmail(account.email)
+        setPassword("")
+        setError(`Custom password required for ${account.email} — please enter your password below.`)
       } else {
         setError(`Failed to sign in as ${account.roleName} (${account.email}): ${msg}`)
       }
