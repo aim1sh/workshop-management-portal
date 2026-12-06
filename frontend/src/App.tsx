@@ -84,7 +84,10 @@ import { AuditExplorerPage } from "./pages/Activity/AuditExplorerPage"
 import { ApprovalsPage } from "./pages/Approvals/ApprovalsPage"
 import CashierPage from "./pages/Cashier/CashierPage"
 import { getCashierNavigation } from "./pages/Cashier/navigation"
-import { PlatformAdminPage } from "./pages/Platform/PlatformAdminPage"
+import PlatformLayout from "./pages/Platform/PlatformLayout"
+import { SalesWorkspacePage } from "./pages/Sales/SalesWorkspacePage"
+import { AccountingPage } from "./pages/Accounting/AccountingPage"
+import { InsurancePage } from "./pages/Insurance/InsurancePage"
 import { AccessDenied } from "./components/auth/AccessDenied"
 import { hasPermission, isModuleEnabled, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
 
@@ -150,13 +153,6 @@ const navGroups: NavGroup[] = [
       ["Reports & Analytics", "/reports", ChartNoAxesCombined, "reports", "view", "reports"],
       ["Expenses", "/expenses", Wallet, "expenses", "view", "expenses"],
       ["Audit Trail", "/activity/audit-trail", FileText, "approvals", "view", "audit_trail"],
-    ],
-  },
-  {
-    label: "PLATFORM GOVERNANCE",
-    items: [
-      ["Platform Console", "/platform", Building2, "platform", "view"],
-      ["Global Audit Trail", "/activity/audit-trail", FileText, "platform", "view"],
     ],
   },
 ]
@@ -724,6 +720,9 @@ function AppContent() {
         }
       }}
     >
+      {currentUser?.isPlatformAdmin || currentUser?.role === "platform_super_admin" ? (
+        <PlatformLayout currentUser={currentUser} signOut={signOut} />
+      ) : (
       <div className={`app ${collapsed ? "is-collapsed" : ""}`}>
         {isWarningVisible && (
           <dialog className="modal" open style={{ zIndex: 100, maxWidth: "420px" }}>
@@ -1112,14 +1111,8 @@ function AppContent() {
               }
             />
             <Route
-              path="/platform"
-              element={
-                currentUser?.isPlatformAdmin || currentUser?.role === "platform_super_admin" ? (
-                  <PlatformAdminPage />
-                ) : (
-                  <AccessDenied user={currentUser} resourceName="Platform Administration" />
-                )
-              }
+              path="/platform/*"
+              element={<AccessDenied user={currentUser} resourceName="Platform Administration" />}
             />
             <Route
               path="/bookings"
@@ -1515,6 +1508,38 @@ function AppContent() {
               path="/notifications"
               element={<ActivityPage read={read} setRead={setRead} />}
             />
+            <Route
+              path="/sales/leads"
+              element={modEnabled("sales_crm") && hasPermission(currentUser, "customers", "view") ? <SalesWorkspacePage section="leads" /> : <AccessDenied user={currentUser} resourceName="Customer Leads (CRM)" />}
+            />
+            <Route
+              path="/sales/stock"
+              element={modEnabled("showroom_stock") && hasPermission(currentUser, "vehicles", "view") ? <SalesWorkspacePage section="stock" /> : <AccessDenied user={currentUser} resourceName="Showroom Stock" />}
+            />
+            <Route
+              path="/sales/bookings"
+              element={modEnabled("sales_bookings") && hasPermission(currentUser, "bookings", "view") ? <SalesWorkspacePage section="bookings" /> : <AccessDenied user={currentUser} resourceName="Vehicle Bookings" />}
+            />
+            <Route
+              path="/sales/refunds"
+              element={modEnabled("sales_refunds") && hasPermission(currentUser, "invoices", "view") ? <SalesWorkspacePage section="refunds" /> : <AccessDenied user={currentUser} resourceName="Refunds & Cancellations" />}
+            />
+            <Route
+              path="/sales/deliveries"
+              element={modEnabled("sales_delivery") && hasPermission(currentUser, "vehicles", "view") ? <SalesWorkspacePage section="deliveries" /> : <AccessDenied user={currentUser} resourceName="Delivery / Gate Pass" />}
+            />
+            <Route
+              path="/sales/reports"
+              element={modEnabled("sales_reports") && hasPermission(currentUser, "reports", "view") ? <SalesWorkspacePage section="reports" /> : <AccessDenied user={currentUser} resourceName="Sales Reports" />}
+            />
+            <Route
+              path="/accounting"
+              element={modEnabled("gl_accounting") && hasPermission(currentUser, "reports", "view") ? <AccountingPage /> : <AccessDenied user={currentUser} resourceName="Accounts & General Ledger" />}
+            />
+            <Route
+              path="/insurance"
+              element={modEnabled("insurance") && hasPermission(currentUser, "customers", "view") ? <InsurancePage /> : <AccessDenied user={currentUser} resourceName="Insurance & Claims" />}
+            />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
           <footer className="page-footer">
@@ -1709,6 +1734,7 @@ function AppContent() {
         </Modal>
       )}
     </div>
+      )}
     </AuthGuard>
   )
 }
