@@ -43,15 +43,52 @@ export function BookingsPage({
   )
   const [selected, setSelected] = useState<Booking | null>(null)
   const today = new Date()
-  const [day, setDay] = useState(today.getDate())
+  const [cursorDate, setCursorDate] = useState(
+    () => new Date(today.getFullYear(), today.getMonth(), today.getDate()),
+  )
 
   // Default sorting: Newest created booking first (createdAt desc)
   const [sortField, setSortField] = useState<SortField>("createdAt")
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc")
 
-  const monthName = today.toLocaleString("en-US", { month: "long" })
-  const yearNum = today.getFullYear()
-  const todayDay = today.getDate()
+  const toIsoDate = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+
+  const getBookingIsoDate = (b: Booking) => {
+    if (b.date) return String(b.date).slice(0, 10)
+    if (b.createdAt) return String(b.createdAt).slice(0, 10)
+    return toIsoDate(today)
+  }
+
+  const cursorYear = cursorDate.getFullYear()
+  const cursorMonth = cursorDate.getMonth()
+  const cursorDay = cursorDate.getDate()
+  const monthName = cursorDate.toLocaleString("en-US", { month: "long" })
+
+  // Monday-first week days for the active cursorDate
+  const weekDays = useMemo(() => {
+    const mondayOffset = (cursorDate.getDay() + 6) % 7
+    return Array.from({ length: 7 }, (_, i) => {
+      return new Date(cursorYear, cursorMonth, cursorDay - mondayOffset + i)
+    })
+  }, [cursorYear, cursorMonth, cursorDay])
+
+  const shiftCursor = (delta: number) => {
+    if (view === "Month") {
+      setCursorDate(new Date(cursorYear, cursorMonth + delta, 1))
+    } else if (view === "Week") {
+      setCursorDate(new Date(cursorYear, cursorMonth, cursorDay + delta * 7))
+    } else {
+      setCursorDate(new Date(cursorYear, cursorMonth, cursorDay + delta))
+    }
+  }
+
+  const toolbarHeading =
+    view === "Month"
+      ? `${monthName} ${cursorYear}`
+      : view === "Week"
+        ? `${weekDays[0].toLocaleDateString("en-GB", { day: "numeric", month: "short" })} – ${weekDays[6].toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`
+        : `${cursorDay} ${monthName} ${cursorYear}`
 
   // Toggle sort handler
   const handleSort = (field: SortField) => {
@@ -229,21 +266,21 @@ export function BookingsPage({
         <div className="calendar-toolbar">
           <div className="flex items-center gap-1.5">
             <Button
-              onClick={() => setDay(Math.max(1, day - 1))}
-              aria-label="Previous date"
+              onClick={() => shiftCursor(-1)}
+              aria-label={view === "Month" ? "Previous month" : view === "Week" ? "Previous week" : "Previous date"}
             >
               <ChevronLeft size={17} />
             </Button>
-            <h2>
-              {day} {monthName} {yearNum}
-            </h2>
+            <h2>{toolbarHeading}</h2>
             <Button
-              onClick={() => setDay(Math.min(31, day + 1))}
-              aria-label="Next date"
+              onClick={() => shiftCursor(1)}
+              aria-label={view === "Month" ? "Next month" : view === "Week" ? "Next week" : "Next date"}
             >
               <ChevronRight size={17} />
             </Button>
-            <Button onClick={() => setDay(todayDay)}>Today</Button>
+            <Button onClick={() => setCursorDate(new Date(today.getFullYear(), today.getMonth(), today.getDate()))}>
+              Today
+            </Button>
           </div>
 
           <div className="day-tabs">
@@ -422,84 +459,96 @@ export function BookingsPage({
               <span>Sun</span>
             </div>
             <div className="grid grid-cols-7 gap-2 pt-2">
-              {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => {
-                const dayBookings = rows.filter((b) => {
-                  const bDay = b.date ? parseInt(b.date.split("-").pop() || "0", 10) : day
-                  return bDay === d
-                })
-                const isSelectedDay = d === day
-
+              {(() => {
+                const daysInMonth = new Date(cursorYear, cursorMonth + 1, 0).getDate()
+                const leadingBlanks = (new Date(cursorYear, cursorMonth, 1).getDay() + 6) % 7
+                const todayIso = toIsoDate(today)
+                const selectedIso = toIsoDate(cursorDate)
                 return (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => {
-                      setDay(d)
-                      setView("Agenda")
-                    }}
-                    className={`
-                      min-h-[75px] p-2 rounded-xl border text-left flex flex-col justify-between transition-all
-                      ${
-                        isSelectedDay
-                          ? "border-[#ee703d] bg-orange-50/40 ring-1 ring-[#ee703d]"
-                          : "border-slate-150 bg-white hover:bg-slate-50"
-                      }
-                    `}
-                  >
-                    <span
-                      className={`text-xs font-bold ${
-                        isSelectedDay ? "text-[#ee703d]" : "text-slate-700"
-                      }`}
-                    >
-                      {d}
-                    </span>
+                  <>
+                    {Array.from({ length: leadingBlanks }, (_, idx) => (
+                      <div key={`blank-${idx}`} className="min-h-[75px] rounded-xl bg-slate-50/40" />
+                    ))}
+                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => {
+                      const cellDate = new Date(cursorYear, cursorMonth, d)
+                      const cellIso = toIsoDate(cellDate)
+                      const dayBookings = rows.filter((b) => getBookingIsoDate(b) === cellIso)
+                      const isSelectedDay = cellIso === selectedIso
+                      const isToday = cellIso === todayIso
 
-                    {dayBookings.length > 0 && (
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 truncate block mt-1">
-                        {dayBookings.length} booking{dayBookings.length > 1 ? "s" : ""}
-                      </span>
-                    )}
-                  </button>
+                      return (
+                        <button
+                          key={cellIso}
+                          type="button"
+                          onClick={() => {
+                            setCursorDate(cellDate)
+                            setView("Day")
+                          }}
+                          className={`
+                            min-h-[75px] p-2 rounded-xl border text-left flex flex-col justify-between transition-all
+                            ${
+                              isSelectedDay
+                                ? "border-[#ee703d] bg-orange-50/40 ring-1 ring-[#ee703d]"
+                                : isToday
+                                  ? "border-slate-300 bg-slate-50/70 hover:bg-slate-50"
+                                  : "border-slate-150 bg-white hover:bg-slate-50"
+                            }
+                          `}
+                        >
+                          <span
+                            className={`text-xs font-bold ${
+                              isSelectedDay ? "text-[#ee703d]" : "text-slate-700"
+                            }`}
+                          >
+                            {d}
+                          </span>
+
+                          {dayBookings.length > 0 && (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 truncate block mt-1">
+                              {dayBookings.length} booking{dayBookings.length > 1 ? "s" : ""}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </>
                 )
-              })}
+              })()}
             </div>
           </div>
         ) : (
           <div className={`calendar-schedule ${view === "Week" ? "week" : ""}`}>
-            {(view === "Week"
-              ? [
-                  "Mon 21",
-                  "Tue 22",
-                  "Wed 23",
-                  "Thu 24",
-                  "Fri 25",
-                  "Sat 26",
-                  "Sun 27",
-                ]
-              : [`${day} ${monthName}`]
-            ).map((d, i) => (
-              <div className="calendar-day" key={d}>
-                <h3>{d}</h3>
-                {view === "Day" || i === 3 ? (
-                  rows.map((b) => (
-                    <button
-                      className="calendar-booking"
-                      key={b.id}
-                      onClick={() => setSelected(b)}
-                    >
-                      <small>{b.time} · 45 min</small>
-                      <strong>{b.customer}</strong>
-                      <span>
-                        {b.vehicle} · {b.service}
-                      </span>
-                      <Badge>{b.status}</Badge>
-                    </button>
-                  ))
-                ) : (
-                  <p className="muted">No appointments</p>
-                )}
-              </div>
-            ))}
+            {(view === "Week" ? weekDays : [cursorDate]).map((colDate) => {
+              const colIso = toIsoDate(colDate)
+              const dayBookings = rows.filter((b) => getBookingIsoDate(b) === colIso)
+              const colHeading =
+                view === "Week"
+                  ? colDate.toLocaleDateString("en-US", { weekday: "short", day: "numeric" })
+                  : `${colDate.getDate()} ${colDate.toLocaleString("en-US", { month: "long" })}`
+              return (
+                <div className="calendar-day" key={colIso}>
+                  <h3>{colHeading}</h3>
+                  {dayBookings.length > 0 ? (
+                    dayBookings.map((b) => (
+                      <button
+                        className="calendar-booking"
+                        key={b.id}
+                        onClick={() => setSelected(b)}
+                      >
+                        <small>{b.time} · 45 min</small>
+                        <strong>{b.customer}</strong>
+                        <span>
+                          {b.vehicle} · {b.service}
+                        </span>
+                        <Badge>{b.status}</Badge>
+                      </button>
+                    ))
+                  ) : (
+                    <p className="muted">No appointments</p>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
 
