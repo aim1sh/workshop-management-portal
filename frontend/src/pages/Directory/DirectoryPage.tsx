@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 import { directories, type Row } from "../../data"
 import { Badge, Button, Modal, PageHeading, FilterBar } from "../../components/ui"
+import { downloadCsv } from "../../utils/csv"
 
 export function DirectoryPage({
   name,
@@ -70,7 +71,14 @@ export function DirectoryPage({
   return (
     <>
       <PageHeading title={name} description={description}>
-        <Button onClick={() => notify("CSV export generated.")}>
+        <Button
+          onClick={() => {
+            const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+            const dateStr = new Date().toISOString().slice(0, 10)
+            downloadCsv(`${slug}-${dateStr}.csv`, columns, rows)
+            notify(`Exported ${rows.length} ${name.toLowerCase()} record(s) to CSV.`)
+          }}
+        >
           <Download size={16} />
           Export CSV
         </Button>
