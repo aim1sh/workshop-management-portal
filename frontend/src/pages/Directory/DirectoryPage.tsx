@@ -316,14 +316,19 @@ export function DirectoryPage({
                   )
                 }
 
+                const isRefCol = /^(invoice|estimate|reference|po|offer|redemption|sku)$/i.test(c.trim())
+                const autoRef = isRefCol
+                  ? `${c.trim().slice(0, 3).toUpperCase()}-${String(Date.now()).slice(-4)}`
+                  : ""
+
                 return (
                   <label key={c}>
                     {c}
                     <input
                       name={c}
                       required
-                      placeholder={`Enter ${c}`}
-                      defaultValue={isWorkshop ? "AutoCare Workshop" : ""}
+                      placeholder={isRefCol ? autoRef : `Enter ${c}`}
+                      defaultValue={isWorkshop ? "AutoCare Workshop" : autoRef}
                     />
                   </label>
                 )

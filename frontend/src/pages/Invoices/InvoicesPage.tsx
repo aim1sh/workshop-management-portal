@@ -316,6 +316,9 @@ export function InvoicesPage({
 
     try {
       setIsSubmitting(true)
+      const idempKey = typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `pay-${selectedInvoice.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
       const res = await fetchBackendApi<{
         paymentId: string
         receiptNumber: string
@@ -323,12 +326,13 @@ export function InvoicesPage({
         invoiceStatus: string
       }>(`invoices/${selectedInvoice.id}/payments`, {
         method: "POST",
+        headers: { "Idempotency-Key": idempKey },
         body: JSON.stringify({
           amount: payAmount,
           method: payMethod,
           date: payDate,
           reference: payReference || undefined,
-          idempotencyKey: `pay-${selectedInvoice.id}-${Date.now()}`,
+          idempotencyKey: idempKey,
         }),
       })
 

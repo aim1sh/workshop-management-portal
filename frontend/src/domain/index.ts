@@ -59,26 +59,37 @@ export function deriveStatusFromPayments(
 export function financeSummary(
   invoices: Row[],
   todayOnly = false,
-  payments: Array<{ invoice: string; amount: number }> = demoPayments,
+  payments?: Array<{ invoice: string; amount: number }>,
 ) {
-  const issued = invoices.filter(
-    (r) =>
-      !["Draft", "Void", "Voided"].includes(String(r.Status)) &&
-      (!todayOnly || r.Issued === "24 Oct 2024" || String(r.Issued).includes("24 Oct 2024")),
-  )
+  const now = new Date()
+  const todayGb = now.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
+
+  const issued = invoices.filter((r) => {
+    if (["Draft", "Void", "Voided"].includes(String(r.Status))) return false
+    if (!todayOnly) return true
+    const issuedStr = String(r.Issued || r.date || "")
+    return issuedStr.includes(todayGb) || issuedStr.startsWith(todayIso)
+  })
   const invoiced = issued.reduce(
-    (sum, r) => sum + Number(String(r.Amount).replace(/[^0-9.]/g, "")),
+    (sum, r) => sum + Number(String(r.Amount || 0).replace(/[^0-9.]/g, "")),
     0,
   )
   const collected = issued.reduce((sum, r) => {
+    const rowAmount = Number(String(r.Amount || 0).replace(/[^0-9.]/g, "") || 0)
     if (r.Paid !== undefined && r.Paid !== null && r.Paid !== "") {
       return sum + Number(String(r.Paid).replace(/[^0-9.]/g, "") || 0)
     }
-    const payList = payments || demoPayments
-    const pAmount = payList
-      .filter((p) => p.invoice === r.Invoice || p.invoice === r.id)
-      .reduce((s, p) => s + p.amount, 0)
-    return sum + pAmount
+    if (String(r.Status).toLowerCase() === "paid") {
+      return sum + rowAmount
+    }
+    if (payments && payments.length > 0) {
+      const pAmount = payments
+        .filter((p) => p.invoice === r.Invoice || p.invoice === r.id)
+        .reduce((s, p) => s + p.amount, 0)
+      return sum + pAmount
+    }
+    return sum
   }, 0)
   return { invoiced, collected, outstanding: Math.max(0, invoiced - collected) }
 }

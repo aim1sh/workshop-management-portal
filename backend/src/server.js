@@ -29,6 +29,9 @@ import adminUsersRoutes from './modules/admin/users.routes.js';
 import documentRoutes from './modules/documents/documents.routes.js';
 import approvalRoutes from './modules/approvals/approvals.routes.js';
 import platformRoutes from './modules/platform/platform.routes.js';
+import salesRoutes from './modules/sales/sales.routes.js';
+import accountingRoutes from './modules/accounting/accounting.routes.js';
+import insuranceRoutes from './modules/insurance/insurance.routes.js';
 
 const app = express();
 const PORT = config.port || 5001;
@@ -134,6 +137,9 @@ app.get('/api/technicians', requireTenantActive, async (req, res, next) => {
 });
 app.use('/api', requireTenantActive, growthRoutes);
 app.use('/api/activity', requireTenantActive, activityRoutes);
+app.use('/api/sales', requireTenantActive, salesRoutes);
+app.use('/api/accounting', requireTenantActive, accountingRoutes);
+app.use('/api/insurance', requireTenantActive, insuranceRoutes);
 
 // 6. Centralized Error Handler
 app.use(errorHandler);

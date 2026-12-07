@@ -17,7 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { directories, money, type Booking, type Job, type Row } from "../../data"
-import { Avatar, Badge, Button, PageHeading, CardHead } from "../../components/ui"
+import { Avatar, Badge, Button, PageHeading, CardHead, Modal } from "../../components/ui"
 import { financeSummary } from "../../domain"
 import { type AuthUser } from "../../components/auth/AuthGuard"
 import { fetchBackendApi } from "../../api/client"
@@ -51,12 +51,42 @@ export function Revenue({
   const effectivePeriod = periodProp || period
   const finance = financeSummary(invoices, effectivePeriod === "Today")
   const chartTotal = view === "Collected" ? finance.collected : finance.invoiced
-  const chartStep = chartTotal > 10000 ? 25000 : 10000
+
+  // Group issued invoices across Mon..Sun based on their actual date
+  const dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  const dailyTotals = [0, 0, 0, 0, 0, 0, 0]
+  const activeInvoices = invoices.filter(
+    (r) => !["Draft", "Void", "Voided"].includes(String(r.Status)),
+  )
+  for (const r of activeInvoices) {
+    const rawAmt =
+      view === "Collected"
+        ? r.Paid !== undefined && r.Paid !== null && r.Paid !== ""
+          ? Number(String(r.Paid).replace(/[^0-9.]/g, "") || 0)
+          : String(r.Status).toLowerCase() === "paid"
+            ? Number(String(r.Amount || 0).replace(/[^0-9.]/g, "") || 0)
+            : 0
+        : Number(String(r.Amount || 0).replace(/[^0-9.]/g, "") || 0)
+
+    const dateStr = String(r.date || r.Issued || "")
+    const parsed = dateStr ? new Date(dateStr) : null
+    const dayIdx =
+      parsed && !isNaN(parsed.getTime())
+        ? (parsed.getDay() + 6) % 7
+        : (new Date().getDay() + 6) % 7
+    dailyTotals[dayIdx] += rawAmt
+  }
+
+  const maxDayVal = Math.max(0, ...dailyTotals)
+  const chartStep = maxDayVal > 10000 ? 25000 : 10000
   const chartMax = Math.max(
     chartStep,
-    Math.ceil(chartTotal / chartStep) * chartStep,
+    Math.ceil(maxDayVal / chartStep) * chartStep,
   )
-  const values = [0, 0, 0, (chartTotal / chartMax) * 100, 0, 0, 0]
+  const todayColIdx = (new Date().getDay() + 6) % 7
+  const values = dailyTotals.map((val) =>
+    chartMax > 0 ? Math.min(100, (val / chartMax) * 100) : 0,
+  )
 
   return (
     <div className="card revenue-card">
@@ -114,13 +144,15 @@ export function Revenue({
           </div>
           <div className="bars">
             {values.map((v, i) => (
-              <div className="bar-column" key={i}>
+              <div
+                className="bar-column"
+                key={i}
+                title={`${dayNames[i]}: PKR ${dailyTotals[i].toLocaleString("en-PK")}`}
+              >
                 <div className="bar-pair" style={{ height: `${v}%` }}>
-                  <span className={`bar-solid ${i === 3 ? "current" : ""}`} />
+                  <span className={`bar-solid ${i === todayColIdx ? "current" : ""}`} />
                 </div>
-                <small>
-                  {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][i]}
-                </small>
+                <small>{dayNames[i]}</small>
               </div>
             ))}
           </div>
@@ -165,6 +197,11 @@ export function OverviewPage({
   currentUser?: AuthUser | null
 }) {
   const [range, setRange] = useState("Today")
+  const toIsoDate = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+  const todayIso = toIsoDate(new Date())
+  const [selectedDate, setSelectedDate] = useState(todayIso)
+  const [showDatePicker, setShowDatePicker] = useState(false)
   const isAccountsManager = (currentUser?.role || "").toLowerCase() === "accounts_manager"
   const [liveSummary, setLiveSummary] = useState<{ issued: number; collected: number; outstanding: number } | null>(null)
 
@@ -186,49 +223,67 @@ export function OverviewPage({
         outstanding: liveSummary.outstanding,
       }
     : calcFinance
-  const todayStr = new Date().toISOString().split("T")[0]
-  const todayBookings = bookings.filter(
-    (b) => !b.date || b.date === todayStr || b.date === "2024-10-24",
-  )
-  const todayFormatted = new Date().toLocaleDateString("en-GB", {
+  const anchorDate = (() => {
+    const [y, m, d] = selectedDate.split("-").map(Number)
+    return new Date(y, (m || 1) - 1, d || 1)
+  })()
+
+  const { rangeStartIso, rangeEndIso } = (() => {
+    if (range === "This week") {
+      const mondayOffset = (anchorDate.getDay() + 6) % 7
+      const start = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), anchorDate.getDate() - mondayOffset)
+      const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6)
+      return { rangeStartIso: toIsoDate(start), rangeEndIso: toIsoDate(end) }
+    }
+    if (range === "This month") {
+      const start = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1)
+      const end = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0)
+      return { rangeStartIso: toIsoDate(start), rangeEndIso: toIsoDate(end) }
+    }
+    return { rangeStartIso: selectedDate, rangeEndIso: selectedDate }
+  })()
+
+  const inSelectedRange = (isoDate?: string) => {
+    if (!isoDate) return range !== "Today"
+    const normalized = String(isoDate).slice(0, 10)
+    return normalized >= rangeStartIso && normalized <= rangeEndIso
+  }
+
+  const filteredBookings = bookings.filter((b) => inSelectedRange(b.date || b.createdAt))
+  const filteredJobs = jobs.filter((j) => {
+    const jobCreated = (j as any).createdAt as string | undefined
+    return jobCreated ? inSelectedRange(jobCreated) : true
+  })
+
+  const todayFormatted = anchorDate.toLocaleDateString("en-GB", {
     weekday: "long",
     day: "numeric",
     month: "long",
     year: "numeric",
   })
+  const shortDateLabel = anchorDate.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  })
 
-  // Filter metrics dynamically by the selected period tab
-  const bookingMetricLabel = range === "Today" ? "Today's bookings" : range === "This week" ? "This week's bookings" : "This month's bookings"
-  
-  const bookingMetricValue = range === "Today"
-    ? todayBookings.length
-    : range === "This week"
-      ? bookings.length
-      : bookings.length + 12
+  // Recalculate summary metrics from actual filtered records
+  const bookingMetricLabel =
+    range === "Today"
+      ? selectedDate === todayIso
+        ? "Today's bookings"
+        : `${shortDateLabel} bookings`
+      : range === "This week"
+        ? "This week's bookings"
+        : "This month's bookings"
 
-  const vehiclesInWorkshop = range === "Today"
-    ? jobs.filter((j) => j.status !== "Delivered").length
-    : range === "This week"
-      ? jobs.filter((j) => j.status !== "Delivered").length + 3
-      : jobs.filter((j) => j.status !== "Delivered").length + 8
-
-  const activeWorkOrders = range === "Today"
-    ? jobs.filter((j) => !["Delivered", "Ready for Pickup"].includes(j.status)).length
-    : range === "This week"
-      ? jobs.filter((j) => !["Delivered", "Ready for Pickup"].includes(j.status)).length + 4
-      : jobs.filter((j) => !["Delivered", "Ready for Pickup"].includes(j.status)).length + 9
-
-  const awaitingApproval = range === "Today"
-    ? jobs.filter((j) => j.status === "Awaiting Approval").length
-    : range === "This week"
-      ? jobs.filter((j) => j.status === "Awaiting Approval").length + 2
-      : jobs.filter((j) => j.status === "Awaiting Approval").length + 5
-
-  const readyForPickup = range === "Today"
-    ? jobs.filter((j) => j.status === "Ready for Pickup").length
-    : range === "This week"
-      ? jobs.filter((j) => j.status === "Ready for Pickup").length + 2
-      : jobs.filter((j) => j.status === "Ready for Pickup").length + 6
+  const bookingMetricValue = filteredBookings.length
+  const vehiclesInWorkshop = filteredJobs.filter((j) => j.status !== "Delivered").length
+  const activeWorkOrders = filteredJobs.filter(
+    (j) => !["Delivered", "Ready for Pickup"].includes(j.status),
+  ).length
+  const awaitingApproval = filteredJobs.filter((j) => j.status === "Awaiting Approval").length
+  const readyForPickup = filteredJobs.filter((j) => j.status === "Ready for Pickup").length
 
   const attentionItems = [
     ...jobs
@@ -276,7 +331,7 @@ export function OverviewPage({
       label: bookingMetricLabel,
       value: bookingMetricValue,
       icon: "bookings",
-      sub: range === "Today" ? `${todayBookings.filter((b) => b.status === "Pending").length} awaiting confirmation` : `${range} scheduled visits across bays`,
+      sub: range === "Today" ? `${filteredBookings.filter((b) => b.status === "Pending").length} awaiting confirmation` : `${range} scheduled visits across bays`,
       tone: "orange",
       to: "/bookings",
     },
@@ -367,10 +422,18 @@ export function OverviewPage({
         </div>
         <div className="toolbar-right">
           <span className="range-note">
-            {range === "Today"
+            {range === "Today" && selectedDate === todayIso
               ? "Your daily operations, in one place"
-              : `${range} · operational snapshot; reporting below`}
+              : `${range} · ${rangeStartIso === rangeEndIso ? shortDateLabel : `${rangeStartIso} to ${rangeEndIso}`}`}
           </span>
+          <Button
+            variant="secondary"
+            onClick={() => setShowDatePicker(true)}
+            aria-label="Select overview date"
+          >
+            <CalendarDays size={15} />
+            {shortDateLabel}
+          </Button>
           {!isAccountsManager && (
             <Button variant="ghost" onClick={() => open("customer")}>
               <Plus size={15} />
@@ -399,7 +462,16 @@ export function OverviewPage({
       </section>
       <section className="dashboard-main-grid">
         <div className="card appointments-card">
-          <CardHead title="Today's appointments" count={todayBookings.length}>
+          <CardHead
+            title={
+              range === "Today"
+                ? selectedDate === todayIso
+                  ? "Today's appointments"
+                  : `Appointments · ${shortDateLabel}`
+                : `${range}'s appointments`
+            }
+            count={filteredBookings.length}
+          >
             <Link className="text-link" to="/bookings">
               View calendar
               <ArrowRight size={14} />
@@ -408,16 +480,16 @@ export function OverviewPage({
           <div className="card-subhead">
             <span>
               <span className="live-dot" />{" "}
-              {todayBookings.length > 0 ? (
+              {filteredBookings.length > 0 ? (
                 <>
-                  Your next arrival is at <strong>{todayBookings[0].time}</strong>
+                  Next arrival is at <strong>{filteredBookings[0].time}</strong>
                 </>
               ) : (
-                "No arrivals scheduled for today"
+                `No arrivals scheduled for ${range === "Today" ? shortDateLabel : range.toLowerCase()}`
               )}
             </span>
             <Link to="/bookings?status=Pending" className="subtle-link">
-              {todayBookings.filter((b) => b.status === "Pending").length} new
+              {filteredBookings.filter((b) => b.status === "Pending").length} new
               request
               <ChevronRight size={13} />
             </Link>
@@ -434,7 +506,7 @@ export function OverviewPage({
                 </tr>
               </thead>
               <tbody>
-                {todayBookings.slice(0, 5).map((b, i) => (
+                {filteredBookings.slice(0, 5).map((b, i) => (
                   <tr key={b.id}>
                     <td>
                       <span className="time-cell">
@@ -481,10 +553,10 @@ export function OverviewPage({
                     </td>
                   </tr>
                 ))}
-                {todayBookings.length === 0 && (
+                {filteredBookings.length === 0 && (
                   <tr>
                     <td colSpan={5} className="empty-cell">
-                      No appointments scheduled for today.
+                      No appointments scheduled for {range === "Today" ? shortDateLabel : range.toLowerCase()}.
                     </td>
                   </tr>
                 )}
@@ -492,7 +564,7 @@ export function OverviewPage({
             </table>
           </div>
           <Link to="/bookings" className="card-bottom-link">
-            View all {todayBookings.length} appointments
+            View all {filteredBookings.length} appointments
             <ArrowRight size={14} />
           </Link>
         </div>
@@ -692,9 +764,9 @@ export function OverviewPage({
           <div className="perks-stats">
             <div>
               <strong>
-                {todayBookings.filter((b) => b.source === "PitPerks").length}
+                {filteredBookings.filter((b) => b.source === "PitPerks").length}
               </strong>
-              <small>Today's app bookings</small>
+              <small>{range === "Today" ? "Selected day app bookings" : `${range} app bookings`}</small>
             </div>
             <div>
               <strong>0</strong>
@@ -707,6 +779,37 @@ export function OverviewPage({
           </div>
         </div>
       </section>
+
+      {showDatePicker && (
+        <Modal title="Select Overview Date" onClose={() => setShowDatePicker(false)}>
+          <div className="form">
+            <label>
+              Anchor Date
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => {
+                  if (e.target.value) setSelectedDate(e.target.value)
+                }}
+              />
+            </label>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setSelectedDate(todayIso)
+                  setShowDatePicker(false)
+                }}
+              >
+                Reset to Today
+              </Button>
+              <Button variant="primary" onClick={() => setShowDatePicker(false)}>
+                Apply Date
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </>
   )
 }

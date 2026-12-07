@@ -18,6 +18,64 @@ const loginSchema = z.object({
   password: z.string().min(6),
 });
 
+async function issueSessionForUser(user, req, res) {
+  await query(
+    `UPDATE users SET failed_login_attempts = 0, locked_until = NULL, last_login_at = NOW() WHERE id = $1`,
+    [user.id]
+  );
+
+  const workshopId = user.workshop_id || DEFAULT_WORKSHOP_ID;
+  const token = jwt.sign(
+    { id: user.id, email: user.email, fullName: user.full_name },
+    config.jwt.accessSecret,
+    { expiresIn: config.jwt.accessExpiresIn }
+  );
+
+  const refreshToken = jwt.sign(
+    { id: user.id, sessionToken: uuidv4() },
+    config.jwt.refreshSecret,
+    { expiresIn: config.jwt.refreshExpiresIn }
+  );
+
+  await query(
+    `INSERT INTO refresh_sessions (user_id, token_hash, expires_at)
+     VALUES ($1, $2, NOW() + INTERVAL '7 days')`,
+    [user.id, refreshToken]
+  );
+
+  res.cookie('access_token', token, {
+    httpOnly: true,
+    secure: config.cookie.secure,
+    sameSite: config.cookie.sameSite,
+    maxAge: 15 * 60 * 1000,
+  });
+
+  await logAudit({
+    workshopId,
+    dealershipId: user.dealership_id || req.dealershipId || workshopId,
+    departmentCode: req.departmentCode || 'DEP-ACC',
+    actorId: user.id,
+    action: 'LOGIN',
+    entityType: 'user',
+    entityId: user.id,
+    afterState: { email: user.email, role: user.role || 'technician' },
+    metadata: { role: user.role || 'technician', email: user.email },
+    ipAddress: req.ip || req.connection?.remoteAddress,
+  });
+
+  return res.json({
+    token,
+    refreshToken,
+    user: {
+      id: user.id,
+      name: user.full_name,
+      email: user.email,
+      role: user.role || 'technician',
+      permissions: user.permissions || [],
+    },
+  });
+}
+
 router.post('/login', validate(loginSchema), async (req, res, next) => {
   try {
     const { email, password } = req.body;
@@ -84,64 +142,48 @@ router.post('/login', validate(loginSchema), async (req, res, next) => {
       }
     }
 
-    // Successful login: reset failed attempts and update last_login_at
-    await query(
-      `UPDATE users SET failed_login_attempts = 0, locked_until = NULL, last_login_at = NOW() WHERE id = $1`,
-      [user.id]
+    // Successful login
+    return await issueSessionForUser(user, req, res);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Quick Login endpoint for development/demo environments only (guarded by config.enableDemoAccounts)
+router.post('/demo-login', async (req, res, next) => {
+  try {
+    if (!config.enableDemoAccounts) {
+      throw new ForbiddenError('Quick Login is disabled in this environment.');
+    }
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    if (!email) {
+      throw new ValidationError('Email is required.');
+    }
+
+    const { rows } = await query(
+      `SELECT u.id, u.email, u.full_name, u.is_active, u.is_platform_admin,
+              m.role, m.permissions, m.workshop_id,
+              d.id AS dealership_id, d.status AS dealership_status, d.suspension_reason
+       FROM users u
+       LEFT JOIN workshop_memberships m ON m.user_id = u.id AND m.is_active = true
+       LEFT JOIN workshops w ON w.id = m.workshop_id
+       LEFT JOIN dealerships d ON d.id = w.dealership_id
+       WHERE u.email = $1`,
+      [email]
     );
 
-    const workshopId = user.workshop_id || DEFAULT_WORKSHOP_ID;
-    const token = jwt.sign(
-      { id: user.id, email: user.email, fullName: user.full_name },
-      config.jwt.accessSecret,
-      { expiresIn: config.jwt.accessExpiresIn }
-    );
+    if (rows.length === 0) {
+      throw new AuthError('Account not found.');
+    }
+    const user = rows[0];
+    if (!user.is_active) {
+      throw new AuthError('Account has been deactivated.');
+    }
+    if (!user.is_platform_admin && user.dealership_status && user.dealership_status !== 'active') {
+      throw new ForbiddenError(`This business account is currently ${user.dealership_status}.`);
+    }
 
-    const refreshToken = jwt.sign(
-      { id: user.id, sessionToken: uuidv4() },
-      config.jwt.refreshSecret,
-      { expiresIn: config.jwt.refreshExpiresIn }
-    );
-
-    // Save refresh session in DB
-    await query(
-      `INSERT INTO refresh_sessions (user_id, token_hash, expires_at)
-       VALUES ($1, $2, NOW() + INTERVAL '7 days')`,
-      [user.id, refreshToken]
-    );
-
-    res.cookie('access_token', token, {
-      httpOnly: true,
-      secure: config.cookie.secure,
-      sameSite: config.cookie.sameSite,
-      maxAge: 15 * 60 * 1000,
-    });
-
-    // Log login to immutable audit trail
-    await logAudit({
-      workshopId,
-      dealershipId: req.dealershipId || workshopId,
-      departmentCode: req.departmentCode || 'DEP-ACC',
-      actorId: user.id,
-      action: 'LOGIN',
-      entityType: 'user',
-      entityId: user.id,
-      afterState: { email: user.email, role: user.role || 'technician' },
-      metadata: { role: user.role || 'technician', email: user.email },
-      ipAddress: req.ip || req.connection?.remoteAddress,
-    });
-
-    res.json({
-      token,
-      refreshToken,
-      user: {
-        id: user.id,
-        name: user.full_name,
-        email: user.email,
-        role: user.role || 'technician',
-        permissions: user.permissions || [],
-      },
-    });
+    return await issueSessionForUser(user, req, res);
   } catch (err) {
     next(err);
   }
@@ -273,7 +315,7 @@ router.get('/demo-accounts', async (req, res, next) => {
           },
         ],
       },
-      businesses,
+      businesses: businesses.filter(b => b.accounts.length > 0),
     });
   } catch (err) {
     next(err);
