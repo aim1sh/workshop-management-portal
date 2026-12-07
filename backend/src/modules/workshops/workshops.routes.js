@@ -39,7 +39,7 @@ router.get('/workshop', async (req, res, next) => {
 router.get('/overview', async (req, res, next) => {
   try {
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
-    const date = req.query.date || '2024-10-24';
+    const date = req.query.date || new Date().toISOString().split('T')[0];
 
     // 1. Bookings metrics
     const { rows: bookingRows } = await query(

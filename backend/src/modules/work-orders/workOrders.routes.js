@@ -354,7 +354,7 @@ router.post('/', requirePermission('work_orders', 'create'), async (req, res, ne
         client,
       });
 
-      const dueTimestamp = due ? '2024-10-24T17:00:00+05:00' : null;
+      const dueTimestamp = due ? `${new Date().toISOString().split('T')[0]}T17:00:00+05:00` : null;
       const { rows: woRows } = await client.query(
         `INSERT INTO work_orders (
            workshop_id, customer_id, vehicle_id, technician_id,

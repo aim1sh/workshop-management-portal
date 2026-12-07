@@ -71,7 +71,7 @@ router.get('/', requirePermission('customers', 'view'), async (req, res, next) =
         salespersonId: r.salesperson_id || null,
         vehicles: parseInt(r.vehicle_count || 0, 10),
         visits: parseInt(r.total_visits || 0, 10),
-        lastVisit: r.last_visit ? new Date(r.last_visit).toISOString().split('T')[0] : '2024-10-24',
+        lastVisit: r.last_visit ? new Date(r.last_visit).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
         status: 'Active',
         notes: r.notes || '',
       };

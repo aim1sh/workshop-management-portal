@@ -11,3 +11,32 @@
 .bar-pair .bar-solid{height:100%;width:16px}
 .workshop-switch strong{white-space:nowrap}
 @media(min-width:1280px){.metric-card>small{font-size:9px}.customer-cell strong,.service-cell{font-size:11px}.customer-cell small,.source-label{font-size:9px}.attention-item strong{font-size:11px}.attention-item p{font-size:10px}.attention-item small{font-size:9px}.badge{font-size:9px}.stage-label{font-size:10px}.activity-row strong{font-size:11px}.activity-row p{font-size:9px}.workload-person strong{font-size:11px}.workload-person small{font-size:9px}.perks-stats small{font-size:9px}}
+
+/* Issue #17: Legible mobile typography (>= 12px) and >= 44px touch targets */
+@media (max-width: 760px) {
+  body { font-size: 14px; }
+  .welcome-line,
+  .welcome-line > span:first-child,
+  .demo-tag,
+  .customer-cell small,
+  .page-footer,
+  .metric-card > p,
+  .metric-card > small,
+  .card-subhead,
+  .subtle-link,
+  .activity-row > small,
+  .month-grid small,
+  .month-grid > strong,
+  .table-footer {
+    font-size: 12px !important;
+  }
+  .btn,
+  .day-tabs button,
+  .icon-btn,
+  .nav-link,
+  .mobile-toggle {
+    min-height: 44px;
+    min-width: 44px;
+    font-size: 13px;
+  }
+}

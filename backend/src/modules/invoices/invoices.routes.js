@@ -94,7 +94,7 @@ router.get('/', requirePermission('invoices', 'view'), async (req, res, next) =>
         balance: Math.max(0, Number(r.balance_due)),
         status: displayStatus,
         rawStatus: r.db_status,
-        date: r.issue_date ? new Date(r.issue_date).toISOString().split('T')[0] : '2024-10-24',
+        date: r.issue_date ? new Date(r.issue_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
         dueDate: r.due_date ? new Date(r.due_date).toISOString().split('T')[0] : '2024-10-31',
         voidReason: r.void_reason || null,
         voidedAt: r.voided_at || null,
