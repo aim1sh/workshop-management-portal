@@ -14,6 +14,9 @@ let pgliteInstance = null;
 let pgliteInitPromise = null;
 
 export async function initPglite() {
+  if (process.env.TEST_DATABASE_URL || process.env.TEST_MIGRATION_DATABASE_URL) {
+    throw new Error('An explicit test database requires PostgreSQL. Embedded database fallback is disabled.');
+  }
   if (pgliteInstance) return pgliteInstance;
   if (pgliteInitPromise) return pgliteInitPromise;
 
@@ -33,6 +36,12 @@ export async function initPglite() {
     }
 
     const db = new PGlite(dataDir);
+    try {
+      await db.exec(fs.readFileSync(path.resolve(__dirname, '../db/finance-upgrade-preflight.sql'), 'utf8'));
+    } catch (err) {
+      await db.close();
+      throw err;
+    }
     pgliteInstance = db;
     isUsingPglite = true;
 
@@ -230,7 +239,7 @@ export async function checkConnection() {
     console.log(`[DB] Connected to PostgreSQL — server time: ${rows[0].now}`);
     return true;
   } catch (err) {
-    console.warn(`[DB] External PostgreSQL not reachable on ${config.database.url} (${err.message}).`);
+    console.warn('[DB] External PostgreSQL connection failed.', err.code || err.name);
     console.log('[DB] Activating embedded persistent PostgreSQL (PGlite)...');
     await initPglite();
     return true;

@@ -56,3 +56,32 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .choice-button[aria-pressed="true"],.choice-button[aria-selected="true"]{background:#fff0e7;border-color:#b54b23;color:#8d3214;box-shadow:inset 0 0 0 1px #b54b23;font-weight:750}
 .choice-button[aria-pressed="true"] :is(span,svg),.choice-button[aria-selected="true"] :is(span,svg){color:inherit}
 .choice-button[aria-pressed="false"] span{color:inherit}
+dialog:modal{overscroll-behavior:contain}dialog::backdrop{overflow:hidden;overscroll-behavior:contain}.modal.modal-lg{width:min(820px,calc(100% - 32px))}
+/* Issue #17: Legible mobile typography (>= 12px) and >= 44px touch targets */
+@media (max-width: 760px) {
+  body { font-size: 14px; }
+  .welcome-line,
+  .welcome-line > span:first-child,
+  .demo-tag,
+  .customer-cell small,
+  .page-footer,
+  .metric-card > p,
+  .metric-card > small,
+  .card-subhead,
+  .subtle-link,
+  .activity-row > small,
+  .month-grid small,
+  .month-grid > strong,
+  .table-footer {
+    font-size: 12px !important;
+  }
+  .btn,
+  .day-tabs button,
+  .icon-btn,
+  .nav-link,
+  .mobile-toggle {
+    min-height: 44px;
+    min-width: 44px;
+    font-size: 13px;
+  }
+}

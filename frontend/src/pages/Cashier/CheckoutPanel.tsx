@@ -144,7 +144,7 @@ export function InvoiceCheckout({ session, code, revision, refresh, actions, can
     if (!invoice || !session) return
     const endpoint = `invoices/${invoice.id}`
     await actions.submit(`${endpoint}/checkout`, { ...tenders, expectedBalance: invoice.balance }, session, async () => {
-      const latest = await fetchBackendApi<InvoiceDetail>(`cashier/${endpoint}`)
+      const latest = await fetchBackendApi<InvoiceDetail>(`cashier/workspace/${endpoint}`)
       if (latest.balance !== invoice.balance || latest.pending_amount !== invoice.pending_amount
         || latest.status !== invoice.status || latest.counter_status !== invoice.counter_status) {
         throw new Error("The payable balance or status changed. Review the refreshed invoice and re-enter the correct amount.")
@@ -283,7 +283,7 @@ export function DirectPos({ session, code, refresh, revision, actions, canCollec
   }
   async function recheck(target: string, report: boolean) {
     if (!cart.length) return false
-    const latest = await fetchBackendApi<Catalog>(`cashier/pos?${new URLSearchParams({ locationId: target, ids: cart.map((row) => row.part.id).join(",") })}`)
+    const latest = await fetchBackendApi<Catalog>(`cashier/workspace/pos?${new URLSearchParams({ locationId: target, ids: cart.map((row) => row.part.id).join(",") })}`)
     const notices: string[] = []
     const updated = cart.map((item) => {
       const part = latest.parts.find((match) => match.id === item.part.id)
@@ -311,7 +311,7 @@ export function DirectPos({ session, code, refresh, revision, actions, canCollec
     if (!barcode.trim() || !locationId || checking || paying) return
     setChecking(true)
     try {
-      const result = await fetchBackendApi<Catalog>(`cashier/pos?${new URLSearchParams({ locationId, barcode: barcode.trim() })}`)
+      const result = await fetchBackendApi<Catalog>(`cashier/workspace/pos?${new URLSearchParams({ locationId, barcode: barcode.trim() })}`)
       if (!result.parts.length) setError(`No part at this location matches barcode ${barcode.trim()}.`)
       else { add(result.parts[0]); setBarcode("") }
     } catch (err) {

@@ -1,3 +1,5 @@
+import { once } from './cashierData.js';
+import { getDrawerTotals } from './drawerTotals.js';
 /**
  * Cashier Shift Management & Multi-Source Receipts Service (Phase 1 WP-3, 4, 5).
  * Enforces atomic sequential receipts (PP-REC), drawer cash calculations from durable records,
@@ -36,6 +38,7 @@ async function getAccountIdByCode(client, dealershipId, code) {
 export async function openCashierSession({
   dealershipId = DEFAULT_WORKSHOP_ID,
   cashierId,
+  workshopId,
   openingCash,
   terminalId = 'TERM-01',
 }) {
@@ -71,12 +74,16 @@ export async function openCashierSession({
     const { rows: sessionRows } = await client.query(
       `INSERT INTO cashier_sessions (
          dealership_id, session_number, cashier_id, terminal_id,
-         opening_cash, expected_cash, status
-       ) VALUES ($1, $2, $3, $4, $5, $5, 'open')
+         opening_cash, expected_cash, status, workshop_id, register_name, cashier_name, business_name
+       ) SELECT $1, $2, $3, $4, $5, $5, 'open', w.id, $4, u.full_name, w.name
+         FROM workshops w JOIN workshop_memberships m ON m.workshop_id=w.id AND m.is_active
+         JOIN users u ON u.id=m.user_id AND u.is_active
+         WHERE w.id=$6 AND w.dealership_id=$1 AND u.id=$3
        RETURNING *`,
-      [dealershipId, sessionNumber, cashierId, terminalId, openingStr]
+      [dealershipId, sessionNumber, cashierId, terminalId, openingStr, workshopId]
     );
 
+    if (!sessionRows.length) throw new AppError('FORBIDDEN', 'Active workshop membership required', 403);
     return sessionRows[0];
   });
 }
@@ -87,14 +94,15 @@ export async function openCashierSession({
 export async function getCurrentCashierSession({
   dealershipId = DEFAULT_WORKSHOP_ID,
   cashierId,
+  workshopId,
 }) {
   const { rows: sessionRows } = await query(
     `SELECT s.*, u.full_name as cashier_name
      FROM cashier_sessions s
      JOIN users u ON u.id = s.cashier_id
-     WHERE s.dealership_id = $1 AND s.cashier_id = $2 AND s.status = 'open'
+     WHERE s.dealership_id = $1 AND s.cashier_id = $2 AND s.workshop_id = $3 AND s.status = 'open'
      ORDER BY s.opened_at DESC LIMIT 1`,
-    [dealershipId, cashierId]
+    [dealershipId, cashierId, workshopId]
   );
 
   if (sessionRows.length === 0) {
@@ -103,43 +111,15 @@ export async function getCurrentCashierSession({
 
   const session = sessionRows[0];
 
-  // Calculate live expected drawer cash from durable records:
-  // Expected Cash = Opening Float + Sum(Cash Receipts) - Sum(Cashier Payouts)
-  const { rows: receiptRows } = await query(
-    `SELECT 
-       COALESCE(SUM(CASE WHEN payment_method = 'cash' AND status = 'issued' THEN amount ELSE 0 END), 0) as total_cash_receipts,
-       COALESCE(SUM(CASE WHEN payment_method != 'cash' AND status = 'issued' THEN amount ELSE 0 END), 0) as total_digital_receipts,
-       COUNT(CASE WHEN status = 'issued' THEN 1 END) as receipt_count
-     FROM cashier_receipts
-     WHERE session_id = $1`,
-    [session.id]
-  );
-
-  const { rows: payoutRows } = await query(
-    `SELECT 
-       COALESCE(SUM(amount), 0) as total_payouts,
-       COUNT(*) as payout_count
-     FROM cashier_payouts
-     WHERE session_id = $1`,
-    [session.id]
-  );
-
-  const openingPaisa = toMinorUnits(session.opening_cash);
-  const cashReceiptsPaisa = toMinorUnits(receiptRows[0].total_cash_receipts);
-  const digitalReceiptsPaisa = toMinorUnits(receiptRows[0].total_digital_receipts);
-  const payoutsPaisa = toMinorUnits(payoutRows[0].total_payouts);
-
-  const expectedCashPaisa = openingPaisa + cashReceiptsPaisa - payoutsPaisa;
-  const expectedCashStr = fromMinorUnits(expectedCashPaisa);
-
+  const totals = await getDrawerTotals({ query }, session);
   return {
     ...session,
-    expected_cash: expectedCashStr,
-    total_cash_receipts: fromMinorUnits(cashReceiptsPaisa),
-    total_digital_receipts: fromMinorUnits(digitalReceiptsPaisa),
-    total_payouts: fromMinorUnits(payoutsPaisa),
-    receipt_count: Number(receiptRows[0].receipt_count),
-    payout_count: Number(payoutRows[0].payout_count),
+    expected_cash: totals.expected_cash,
+    total_cash_receipts: totals.cash_receipts,
+    total_digital_receipts: totals.non_cash,
+    total_payouts: fromMinorUnits(toMinorUnits(totals.legacy_payouts) + toMinorUnits(totals.cash_out) + toMinorUnits(totals.cash_refunds)),
+    receipt_count: totals.receipt_count,
+    payout_count: totals.payout_count,
   };
 }
 
@@ -172,8 +152,8 @@ export async function recordCashierPayout({
   return withTransaction(async (client) => {
     // 1. Verify session is active
     const { rows: sessionRows } = await client.query(
-      `SELECT * FROM cashier_sessions WHERE id = $1 AND dealership_id = $2 AND status = 'open' FOR UPDATE`,
-      [sessionId, dealershipId]
+      `SELECT * FROM cashier_sessions WHERE id = $1 AND dealership_id = $2 AND cashier_id=$3 AND status = 'open' FOR UPDATE`,
+      [sessionId, dealershipId, user.id]
     );
 
     if (sessionRows.length === 0) {
@@ -255,6 +235,7 @@ export async function recordCashierPayout({
 export async function issueCashierReceipt({
   dealershipId = DEFAULT_WORKSHOP_ID,
   sessionId = null,
+  workshopId,
   payerId = null,
   customerName = 'Walk-in Customer',
   departmentCode = 'DEP-ACC',
@@ -280,167 +261,179 @@ export async function issueCashierReceipt({
   }
   const amountStr = fromMinorUnits(amountPaisa);
 
-  // Idempotency check
-  if (idempotencyKey) {
-    const { rows: idemRows } = await query(
-      `SELECT response_code, response_body FROM idempotency_records WHERE key = $1 AND dealership_id = $2`,
-      [idempotencyKey, dealershipId]
-    );
-    if (idemRows.length > 0) {
-      return idemRows[0].response_body;
-    }
-  }
-
   return withTransaction(async (client) => {
-    // 1. Get or verify cashier session
-    let targetSessionId = sessionId;
-    if (!targetSessionId) {
-      const { rows: activeSessionRows } = await client.query(
-        `SELECT id FROM cashier_sessions WHERE cashier_id = $1 AND status = 'open' LIMIT 1`,
-        [user.id]
-      );
-      if (activeSessionRows.length === 0) {
-        throw new AppError(
-          'NO_ACTIVE_SHIFT',
-          'Cannot issue receipts without an active open cashier shift session. Open a shift first.',
-          422
+    const perform = async () => {
+      // 1. Get or verify cashier session
+      let targetSessionId = sessionId;
+      if (!targetSessionId) {
+        const { rows: activeSessionRows } = await client.query(
+          `SELECT id FROM cashier_sessions WHERE cashier_id = $1 AND status = 'open' LIMIT 1`,
+          [user.id]
         );
+        if (activeSessionRows.length === 0) {
+          throw new AppError(
+            'NO_ACTIVE_SHIFT',
+            'Cannot issue receipts without an active open cashier shift session. Open a shift first.',
+            422
+          );
+        }
+        targetSessionId = activeSessionRows[0].id;
       }
-      targetSessionId = activeSessionRows[0].id;
-    }
 
-    // 2. Generate atomic sequential receipt reference: PP-REC-2026-XXXX
-    const receiptNumber = await getNextSequence({
-      dealershipId,
-      departmentCode: 'DEP-ACC',
-      documentType: 'money_receipt',
-      client,
-    });
-
-    // 3. Determine double-entry debit & credit accounts
-    let debitAccountId;
-    let bankAccount = null;
-
-    if (paymentMethod === 'cash') {
-      debitAccountId = await getAccountIdByCode(client, dealershipId, '1011'); // Cash Drawer
-    } else {
-      if (!bankAccountId) {
-        throw new AppError('BANK_ACCOUNT_REQUIRED', 'Select a deposit bank account for this receipt', 422);
-      }
-      const { rows } = await client.query(
-        `SELECT b.id, b.gl_account_id, b.bank_name
-         FROM bank_accounts b
-         JOIN chart_of_accounts a ON a.id = b.gl_account_id AND a.dealership_id = b.dealership_id
-         WHERE b.dealership_id = $1 AND b.is_active = TRUE AND a.is_active = TRUE AND b.id = $2`,
-        [dealershipId, bankAccountId]
+      // Lock the same shift and invoice rows used by POS checkout.
+      const { rows: [activeSession] } = await client.query(
+        `SELECT id FROM cashier_sessions WHERE id = $1 AND dealership_id = $2
+         AND cashier_id = $3 AND workshop_id=$4 AND status = 'open' FOR UPDATE`,
+        [targetSessionId, dealershipId, user.id, workshopId]
       );
-      bankAccount = rows[0];
-      if (!bankAccount) {
-        throw new AppError('INVALID_BANK_ACCOUNT', 'Select an active deposit bank account for this dealership', 422);
+      if (!activeSession) throw new AppError('NO_ACTIVE_SHIFT', 'Use your own open shift', 409);
+      if (!sourceId && ['mechanical_invoice','bnp_invoice','parts_counter'].includes(sourceType)) throw new AppError('INVALID_INVOICE','Select an issued invoice',422);
+      if (sourceId && ['mechanical_invoice', 'bnp_invoice', 'parts_counter'].includes(sourceType)) {
+        const { rows: [invoice] } = await client.query(
+          `SELECT i.id, i.status, i.total, i.amount_paid,
+            COALESCE((SELECT SUM(p.amount) FROM cashier_pending_payments p
+              WHERE p.invoice_id=i.id AND p.status='pending'),0) AS reserved
+           FROM invoices i JOIN workshops w ON w.id=i.workshop_id
+           WHERE i.id=$1 AND w.dealership_id=$2 AND w.id=$3
+             AND (SELECT count(*) FROM journal_entries j WHERE j.dealership_id=$2 AND j.reference_type='invoice' AND j.reference_id=i.id AND j.status='posted')=1 FOR UPDATE OF i`,
+          [sourceId, dealershipId, workshopId]
+        );
+        if (!invoice || invoice.status !== 'issued') throw new AppError('INVALID_INVOICE','Use an issued invoice from this dealership',422);
+        if (amountPaisa > toMinorUnits(invoice.total) - toMinorUnits(invoice.amount_paid) - toMinorUnits(invoice.reserved)) {
+          throw new AppError('OVERPAYMENT','Receipt exceeds available invoice balance',409);
+        }
       }
-      debitAccountId = bankAccount.gl_account_id;
-    }
 
-    // Determine credit account based on source type
-    let creditAccountId;
-    if (sourceType === 'general_advance' || sourceType === 'sales_booking_deposit') {
-      creditAccountId = await getAccountIdByCode(client, dealershipId, '2020'); // Customer Advance Deposits
-    } else {
-      creditAccountId = await getAccountIdByCode(client, dealershipId, '1050'); // Accounts Receivable - Customers
-    }
-
-    // 4. Synchronously post GL entry: Debit Cash/Bank, Credit AR/Advance
-    const journalEntry = await postSynchronousJournalEntry(client, {
-      dealershipId,
-      departmentCode,
-      entryDate: normalizeDate(new Date()),
-      referenceType: 'cashier_receipt',
-      referenceId: null, // will link after insert
-      narration: `Receipt ${receiptNumber}: ${customerName} (${paymentMethod.toUpperCase()}) for ${sourceType}`,
-      user,
-      lines: [
-        { accountId: debitAccountId, debitAmount: amountStr, creditAmount: '0.00', description: `Collection via ${paymentMethod}` },
-        { accountId: creditAccountId, debitAmount: '0.00', creditAmount: amountStr, partyType: 'customer', partyId: payerId, description: `Receipt ${receiptNumber}` },
-      ],
-    });
-
-    // 5. Insert immutable cashier receipt
-    const { rows: receiptRows } = await client.query(
-      `INSERT INTO cashier_receipts (
-         dealership_id, session_id, receipt_number, payer_id, customer_name,
-         department_code, source_type, source_id, amount, payment_method,
-         instrument_reference, bank_account_id, bank_name, bank_branch,
-         notes, status, created_by, journal_entry_id
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'issued', $16, $17)
-       RETURNING *`,
-      [
+      // 2. Generate atomic sequential receipt reference: PP-REC-2026-XXXX
+      const receiptNumber = await getNextSequence({
         dealershipId,
-        targetSessionId,
-        receiptNumber,
-        payerId,
-        customerName.trim(),
-        departmentCode,
-        sourceType,
-        sourceId,
-        amountStr,
-        paymentMethod,
-        instrumentReference,
-        bankAccountId,
-        bankName,
-        bankBranch,
-        notes,
-        user.id,
-        journalEntry.id,
-      ]
-    );
-    const receipt = receiptRows[0];
+        departmentCode: 'DEP-ACC',
+        documentType: 'money_receipt',
+        client,
+      });
 
-    // 6. If bank/card, record in bank_transactions
-    if (paymentMethod !== 'cash' && bankAccountId) {
-      await client.query(
-        `INSERT INTO bank_transactions (
-           dealership_id, bank_account_id, transaction_date, instrument_type,
-           instrument_reference, source_type, source_id, debit_amount, credit_amount, journal_entry_id
-         ) VALUES ($1, $2, CURRENT_DATE, $3, $4, 'cashier_receipt', $5, $6, 0.00, $7)`,
+      // 3. Determine double-entry debit & credit accounts
+      let debitAccountId;
+      let bankAccount = null;
+
+      if (paymentMethod === 'cash') {
+        debitAccountId = await getAccountIdByCode(client, dealershipId, '1011'); // Cash Drawer
+      } else {
+        if (!bankAccountId) {
+          throw new AppError('BANK_ACCOUNT_REQUIRED', 'Select a deposit bank account for this receipt', 422);
+        }
+        const { rows } = await client.query(
+          `SELECT b.id, b.gl_account_id, b.bank_name
+           FROM bank_accounts b
+           JOIN chart_of_accounts a ON a.id = b.gl_account_id AND a.dealership_id = b.dealership_id
+           WHERE b.dealership_id = $1 AND b.is_active = TRUE AND a.is_active = TRUE AND b.id = $2`,
+          [dealershipId, bankAccountId]
+        );
+        bankAccount = rows[0];
+        if (!bankAccount) {
+          throw new AppError('INVALID_BANK_ACCOUNT', 'Select an active deposit bank account for this dealership', 422);
+        }
+        debitAccountId = bankAccount.gl_account_id;
+      }
+
+      // Determine credit account based on source type
+      let creditAccountId;
+      if (sourceType === 'general_advance' || sourceType === 'sales_booking_deposit') {
+        creditAccountId = await getAccountIdByCode(client, dealershipId, '2020'); // Customer Advance Deposits
+      } else {
+        creditAccountId = await getAccountIdByCode(client, dealershipId, '1050'); // Accounts Receivable - Customers
+      }
+
+      // 4. Synchronously post GL entry: Debit Cash/Bank, Credit AR/Advance
+      const journalEntry = await postSynchronousJournalEntry(client, {
+        dealershipId,
+        departmentCode,
+        entryDate: normalizeDate(new Date()),
+        referenceType: 'cashier_receipt',
+        referenceId: null, // will link after insert
+        narration: `Receipt ${receiptNumber}: ${customerName} (${paymentMethod.toUpperCase()}) for ${sourceType}`,
+        user,
+        lines: [
+          { accountId: debitAccountId, debitAmount: amountStr, creditAmount: '0.00', description: `Collection via ${paymentMethod}` },
+          { accountId: creditAccountId, debitAmount: '0.00', creditAmount: amountStr, partyType: 'customer', partyId: payerId, description: `Receipt ${receiptNumber}` },
+        ],
+      });
+
+      // 5. Insert immutable cashier receipt
+      const { rows: receiptRows } = await client.query(
+        `INSERT INTO cashier_receipts (
+           dealership_id, session_id, receipt_number, payer_id, customer_name,
+           department_code, source_type, source_id, amount, payment_method,
+           instrument_reference, bank_account_id, bank_name, bank_branch,
+           notes, status, created_by, journal_entry_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'issued', $16, $17)
+         RETURNING *`,
         [
           dealershipId,
-          bankAccountId,
-          paymentMethod,
-          instrumentReference || receiptNumber,
-          receipt.id,
+          targetSessionId,
+          receiptNumber,
+          payerId,
+          customerName.trim(),
+          departmentCode,
+          sourceType,
+          sourceId,
           amountStr,
+          paymentMethod,
+          instrumentReference,
+          bankAccountId,
+          bankName,
+          bankBranch,
+          notes,
+          user.id,
           journalEntry.id,
         ]
       );
-    }
+      const receipt = receiptRows[0];
 
-    // 7. If linked to an invoice, update invoice payment status
-    if (sourceId && (sourceType === 'mechanical_invoice' || sourceType === 'bnp_invoice')) {
-      await client.query(
-        `UPDATE invoices
-         SET amount_paid = amount_paid + $1,
-             updated_at = NOW()
-         WHERE id = $2`,
-        [amountStr, sourceId]
-      );
-    }
+      // 6. If bank/card, record in bank_transactions
+      if (paymentMethod !== 'cash' && bankAccountId) {
+        await client.query(
+          `INSERT INTO bank_transactions (
+             dealership_id, bank_account_id, transaction_date, instrument_type,
+             instrument_reference, source_type, source_id, debit_amount, credit_amount, journal_entry_id
+           ) VALUES ($1, $2, CURRENT_DATE, $3, $4, 'cashier_receipt', $5, $6, 0.00, $7)`,
+          [
+            dealershipId,
+            bankAccountId,
+            paymentMethod,
+            instrumentReference || receiptNumber,
+            receipt.id,
+            amountStr,
+            journalEntry.id,
+          ]
+        );
+      }
 
-    const response = {
-      receipt,
-      journalEntry,
+      // 7. If linked to an invoice, update invoice payment status
+      if (sourceId && ['mechanical_invoice', 'bnp_invoice', 'parts_counter'].includes(sourceType)) {
+        await client.query(
+          `UPDATE invoices
+           SET amount_paid = amount_paid + $1,
+               updated_at = NOW()
+           WHERE id = $2`,
+          [amountStr, sourceId]
+        );
+      }
+
+      const response = {
+        receipt,
+        journalEntry,
+      };
+
+      return response;
     };
-
-    // Store idempotency record if requested
-    if (idempotencyKey) {
-      await client.query(
-        `INSERT INTO idempotency_records (key, dealership_id, request_hash, response_code, response_body)
-         VALUES ($1, $2, 'hash', 201, $3)
-         ON CONFLICT (key) DO NOTHING`,
-        [idempotencyKey, dealershipId, JSON.stringify(response)]
-      );
-    }
-
-    return response;
+    if (!idempotencyKey) return perform();
+    const prior = await client.query('SELECT 1 FROM idempotency_records WHERE key=$1', [idempotencyKey]);
+    if (prior.rowCount) throw new AppError('RECEIPT_ALREADY_PROCESSED', 'This historical request has already been processed. Review the original receipt.', 409);
+    return once(client, { workshopId, actorId: user.id }, idempotencyKey, {
+      action: 'legacy_receipt', sessionId, payerId, customerName, departmentCode, sourceType,
+      sourceId, amount: amountStr, paymentMethod, instrumentReference, bankAccountId, bankName, bankBranch, notes,
+    }, perform);
   });
 }
 
@@ -481,27 +474,15 @@ export async function closeCashierSession({
       throw new AppError('INVALID_STATE', `Session is already in '${session.status}' status`, 400);
     }
 
-    // Compute live expected cash
-    const { rows: rRows } = await client.query(
-      `SELECT COALESCE(SUM(amount), 0) as cash_receipts
-       FROM cashier_receipts
-       WHERE session_id = $1 AND payment_method = 'cash' AND status = 'issued'`,
-      [session.id]
-    );
-
-    const { rows: pRows } = await client.query(
-      `SELECT COALESCE(SUM(amount), 0) as payouts
-       FROM cashier_payouts
-       WHERE session_id = $1`,
-      [session.id]
-    );
-
-    const openingPaisa = toMinorUnits(session.opening_cash);
-    const cashReceiptsPaisa = toMinorUnits(rRows[0].cash_receipts);
-    const payoutsPaisa = toMinorUnits(pRows[0].payouts);
-    const expectedPaisa = openingPaisa + cashReceiptsPaisa - payoutsPaisa;
-    const expectedStr = fromMinorUnits(expectedPaisa);
-
+    if (session.cashier_id !== user.id) {
+      throw new AppError('FORBIDDEN', 'Only the cashier who opened this shift may submit its closing count', 403);
+    }
+    const totals = await getDrawerTotals(client, session);
+    if (totals.pending_count) {
+      throw new AppError('PENDING_PAYMENTS', 'Resolve pending payments before closing the shift', 409);
+    }
+    const expectedStr = totals.expected_cash;
+    const expectedPaisa = expectedStr.startsWith('-') ? -toMinorUnits(expectedStr.slice(1)) : toMinorUnits(expectedStr);
     const deltaPaisa = actualPaisa - expectedPaisa;
     const deltaStr = fromMinorUnits(deltaPaisa);
 
@@ -596,6 +577,11 @@ export async function approveCashierDiscrepancy({
       throw new AppError('INVALID_STATE', `Session is not pending approval (current: ${session.status})`, 400);
     }
 
+    // POS closings use the common approval record. Do not post the same variance
+    // again through the legacy manager action.
+    const { rowCount: posClosing } = await client.query('SELECT 1 FROM cashier_closings WHERE session_id=$1 LIMIT 1', [session.id]);
+    if (posClosing) throw new AppError('POS_APPROVAL_REQUIRED', 'Review this shift through the cashier closing approval request', 409);
+
     // Anti-self-approval: Cashier who submitted cannot approve their own shift discrepancy
     if (session.cashier_id === user.id) {
       throw new AppError(
@@ -605,7 +591,8 @@ export async function approveCashierDiscrepancy({
       );
     }
 
-    const deltaPaisa = toMinorUnits(session.discrepancy);
+    const variance = String(session.discrepancy);
+    const deltaPaisa = variance.startsWith('-') ? -toMinorUnits(variance.slice(1)) : toMinorUnits(variance);
     const absDeltaPaisa = deltaPaisa < 0n ? -deltaPaisa : deltaPaisa;
     const absDeltaStr = fromMinorUnits(absDeltaPaisa);
 
@@ -677,38 +664,40 @@ export async function requestReceiptReversal({
     throw new AppError('REASON_REQUIRED', 'Reversal reason is required (minimum 5 characters)', 400);
   }
 
-  const { rows: rRows } = await query(
-    `SELECT * FROM cashier_receipts WHERE id = $1 AND dealership_id = $2`,
-    [receiptId, dealershipId]
-  );
+  return withTransaction(async client => {
+    const { rows: rRows } = await client.query(
+      `SELECT * FROM cashier_receipts WHERE id = $1 AND dealership_id = $2 FOR UPDATE`,
+      [receiptId, dealershipId]
+    );
 
-  if (rRows.length === 0) {
-    throw new AppError('NOT_FOUND', `Receipt '${receiptId}' not found`, 404);
-  }
-  const receipt = rRows[0];
+    if (rRows.length === 0) {
+      throw new AppError('NOT_FOUND', `Receipt '${receiptId}' not found`, 404);
+    }
+    const receipt = rRows[0];
 
-  if (receipt.status === 'reversed') {
-    throw new AppError('ALREADY_REVERSED', 'Receipt has already been reversed', 409);
-  }
+    if (receipt.status === 'reversed') {
+      throw new AppError('ALREADY_REVERSED', 'Receipt has already been reversed', 409);
+    }
 
-  // Check if existing pending reversal exists
-  const { rows: existRows } = await query(
-    `SELECT * FROM cashier_reversals WHERE receipt_id = $1 AND status = 'pending'`,
-    [receiptId]
-  );
-  if (existRows.length > 0) {
-    throw new AppError('REVERSAL_ALREADY_PENDING', 'A reversal request is already pending approval for this receipt', 409);
-  }
+    // Check if existing pending reversal exists
+    const { rows: existRows } = await client.query(
+      `SELECT * FROM cashier_reversals WHERE receipt_id = $1 AND status = 'pending'`,
+      [receiptId]
+    );
+    if (existRows.length > 0) {
+      throw new AppError('REVERSAL_ALREADY_PENDING', 'A reversal request is already pending approval for this receipt', 409);
+    }
 
-  const { rows: reversalRows } = await query(
-    `INSERT INTO cashier_reversals (
-       dealership_id, receipt_id, reversal_type, reason, status, requested_by
-     ) VALUES ($1, $2, $3, $4, 'pending', $5)
-     RETURNING *`,
-    [dealershipId, receiptId, reversalType, reason.trim(), user.id]
-  );
+    const { rows: reversalRows } = await client.query(
+      `INSERT INTO cashier_reversals (
+         dealership_id, receipt_id, reversal_type, reason, status, requested_by
+       ) VALUES ($1, $2, $3, $4, 'pending', $5)
+       RETURNING *`,
+      [dealershipId, receiptId, reversalType, reason.trim(), user.id]
+    );
 
-  return reversalRows[0];
+    return reversalRows[0];
+  });
 }
 
 /**
@@ -725,7 +714,8 @@ export async function approveReceiptReversal({
 
   return withTransaction(async (client) => {
     const { rows: revRows } = await client.query(
-      `SELECT r.*, cr.receipt_number, cr.amount, cr.payment_method, cr.journal_entry_id, cr.source_id, cr.source_type
+      `SELECT r.*, cr.status AS receipt_status, cr.receipt_number, cr.amount, cr.payment_method,
+              cr.bank_account_id, cr.instrument_reference, cr.journal_entry_id, cr.source_id, cr.source_type
        FROM cashier_reversals r
        JOIN cashier_receipts cr ON cr.id = r.receipt_id
        WHERE r.id = $1 AND r.dealership_id = $2 FOR UPDATE`,
@@ -737,7 +727,7 @@ export async function approveReceiptReversal({
     }
     const reversal = revRows[0];
 
-    if (reversal.status !== 'pending') {
+    if (reversal.status !== 'pending' || reversal.receipt_status !== 'issued') {
       throw new AppError('INVALID_STATE', `Reversal request is already '${reversal.status}'`, 400);
     }
 
@@ -783,8 +773,27 @@ export async function approveReceiptReversal({
       [reversal.receipt_id]
     );
 
+    // If bank/card receipt, record reversing withdrawal in bank_transactions so bank register balance matches GL
+    if (reversal.payment_method !== 'cash' && reversal.bank_account_id) {
+      await client.query(
+        `INSERT INTO bank_transactions (
+           dealership_id, bank_account_id, transaction_date, instrument_type,
+           instrument_reference, source_type, source_id, debit_amount, credit_amount, journal_entry_id
+         ) VALUES ($1, $2, CURRENT_DATE, $3, $4, 'receipt_reversal', $5, 0.00, $6, $7)`,
+        [
+          dealershipId,
+          reversal.bank_account_id,
+          reversal.payment_method,
+          reversal.instrument_reference || reversal.receipt_number,
+          reversal.id,
+          reversal.amount,
+          reversingJournal.id,
+        ]
+      );
+    }
+
     // If linked to an invoice, restore invoice balance
-    if (reversal.source_id && (reversal.source_type === 'mechanical_invoice' || reversal.source_type === 'bnp_invoice')) {
+    if (reversal.source_id && ['mechanical_invoice', 'bnp_invoice', 'parts_counter'].includes(reversal.source_type)) {
       await client.query(
         `UPDATE invoices
          SET amount_paid = GREATEST(0.00, amount_paid - $1),
@@ -907,10 +916,16 @@ export async function listCashierReceipts({
 } = {}) {
   let sql = `
     SELECT r.*, u.full_name as cashier_name,
-           rev.status as reversal_status, rev.id as reversal_id
+           rev.status as reversal_status, rev.id as reversal_id, rev.requested_by as reversal_requested_by
     FROM cashier_receipts r
     LEFT JOIN users u ON u.id = r.created_by
-    LEFT JOIN cashier_reversals rev ON rev.receipt_id = r.id
+    LEFT JOIN LATERAL (
+      SELECT id, status, requested_by
+      FROM cashier_reversals
+      WHERE receipt_id = r.id
+      ORDER BY created_at DESC
+      LIMIT 1
+    ) rev ON TRUE
     WHERE r.dealership_id = $1
   `;
   const params = [dealershipId];

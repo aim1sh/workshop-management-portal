@@ -131,7 +131,6 @@ async function seed(externalPool = null) {
             role_id = EXCLUDED.role_id,
             department_code = EXCLUDED.department_code,
             permissions = EXCLUDED.permissions
->>>>>>> upstream/main
       `, [IDS.workshop, userId, role, roleId, deptCode]);
     }
 
@@ -315,13 +314,13 @@ async function seed(externalPool = null) {
     `, [uuidv4(), IDS.workshop, 'Supplies']);
     const expCatId2 = cat2.rows[0].id;
     await client.query(`
-      INSERT INTO expenses (workshop_id,category_id,reference,description,amount,expense_date,recorded_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING
-    `, [IDS.workshop,expCatId,'EXP-0121','Workshop electricity bill',18500,'2024-10-22',IDS.owner]);
+      INSERT INTO expenses (workshop_id,dealership_id,category_id,reference,description,amount,expense_date,recorded_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING
+    `, [IDS.workshop,'00000000-0000-0000-0000-000000000001',expCatId,'EXP-0121','Workshop electricity bill',18500,'2024-10-22',IDS.owner]);
     await client.query(`
-      INSERT INTO expenses (workshop_id,category_id,reference,description,amount,expense_date,recorded_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING
-    `, [IDS.workshop,expCatId2,'EXP-0122','Shop consumables',4200,'2024-10-23',IDS.owner]);
+      INSERT INTO expenses (workshop_id,dealership_id,category_id,reference,description,amount,expense_date,recorded_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING
+    `, [IDS.workshop,'00000000-0000-0000-0000-000000000001',expCatId2,'EXP-0122','Shop consumables',4200,'2024-10-23',IDS.owner]);
 
     await client.query('COMMIT');
     console.log('[seed] ✓ Seed complete.');

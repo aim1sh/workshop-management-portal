@@ -29,7 +29,7 @@ WHERE dealership_id IS NULL;
 ALTER TABLE expenses ALTER COLUMN dealership_id SET NOT NULL;
 
 ALTER TABLE expenses ADD CONSTRAINT expenses_status_valid
-  CHECK (status IN ('recorded', 'pending_approval', 'approved', 'rejected', 'partially_paid', 'paid'));
+  CHECK (status IN ('recorded', 'pending_approval', 'approved', 'rejected', 'partially_paid', 'paid', 'voided'));
 
 ALTER TABLE expenses ADD CONSTRAINT expenses_payment_status_valid
   CHECK (payment_status IN ('unpaid', 'partially_paid', 'paid'));

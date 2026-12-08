@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from "react"
+import { Link } from "react-router-dom"
 import {
   Receipt,
   RotateCw,
@@ -36,6 +37,7 @@ interface CashierSession {
   total_payouts?: string
   receipt_count?: number
   payout_count?: number
+  has_pos_closing?: boolean
 }
 
 interface CashierReceipt {
@@ -51,6 +53,7 @@ interface CashierReceipt {
   cashier_name?: string
   reversal_status?: string | null
   reversal_id?: string | null
+  reversal_requested_by?: string | null
 }
 
 interface BankAccount {
@@ -70,7 +73,15 @@ const DENOMINATIONS = [
   { value: 10, label: "10 Notes" },
 ]
 
-export function CashierTerminalPage({ notify }: { notify?: (msg: string) => void }) {
+export function CashierTerminalPage({
+  notify,
+  userId,
+  canApprove = false,
+}: {
+  notify?: (msg: string) => void
+  userId?: string
+  canApprove?: boolean
+}) {
   const [currentSession, setCurrentSession] = useState<CashierSession | null>(null)
   const [recentReceipts, setRecentReceipts] = useState<CashierReceipt[]>([])
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([])
@@ -328,6 +339,22 @@ export function CashierTerminalPage({ notify }: { notify?: (msg: string) => void
     }
   }
 
+  const handleApproveReversal = async (reversalId: string) => {
+    try {
+      const res: any = await fetchBackendApi(`cashier/reversals/${reversalId}/approve`, {
+        method: "POST",
+      })
+      if (res.ok || res.success) {
+        notify?.("Receipt reversal approved and reversing GL entry posted!")
+        loadTerminalData()
+      } else {
+        notify?.(res.message || res.data?.message || "Reversal approval failed.")
+      }
+    } catch (err: any) {
+      notify?.(err.message || "Error approving receipt reversal.")
+    }
+  }
+
   const handleRequestReversal = async (receiptId: string) => {
     const reason = window.prompt("Enter mandatory reason for receipt reversal (min 5 characters):")
     if (!reason || reason.trim().length < 5) return
@@ -570,7 +597,16 @@ export function CashierTerminalPage({ notify }: { notify?: (msg: string) => void
                           </button>
                         )}
                         {r.reversal_status === "pending" && (
-                          <span className="text-xs text-[#bb8b25] italic font-medium">Reversal Pending Approval</span>
+                          canApprove && r.reversal_id && r.reversal_requested_by !== userId ? (
+                            <button
+                              onClick={() => handleApproveReversal(r.reversal_id!)}
+                              className="inline-flex items-center gap-1 text-xs bg-[#bb8b25] hover:bg-[#a67a1e] text-white font-semibold px-2.5 py-1 rounded-lg transition-colors shadow-xs"
+                            >
+                              Approve Reversal
+                            </button>
+                          ) : (
+                            <span className="text-xs text-[#bb8b25] italic font-medium">Reversal Pending Approval</span>
+                          )
                         )}
                       </td>
                     </tr>
@@ -657,13 +693,22 @@ export function CashierTerminalPage({ notify }: { notify?: (msg: string) => void
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        {sess.status === "pending_approval" && (
-                          <button
-                            onClick={() => handleApproveDiscrepancy(sess.id)}
-                            className="inline-flex items-center gap-1 text-xs bg-[#bb8b25] hover:bg-[#a67a1e] text-white font-semibold px-2.5 py-1 rounded-lg transition-colors shadow-xs"
-                          >
-                            Approve Variance
-                          </button>
+                        {sess.status === "pending_approval" && canApprove && sess.cashier_id !== userId && (
+                          sess.has_pos_closing ? (
+                            <Link
+                              to="/approvals?category=cash_discrepancy"
+                              className="inline-flex items-center gap-1 text-xs bg-[#bb8b25] hover:bg-[#a67a1e] text-white font-semibold px-2.5 py-1 rounded-lg transition-colors shadow-xs"
+                            >
+                              Review in Approvals
+                            </Link>
+                          ) : (
+                            <button
+                              onClick={() => handleApproveDiscrepancy(sess.id)}
+                              className="inline-flex items-center gap-1 text-xs bg-[#bb8b25] hover:bg-[#a67a1e] text-white font-semibold px-2.5 py-1 rounded-lg transition-colors shadow-xs"
+                            >
+                              Approve Variance
+                            </button>
+                          )
                         )}
                       </td>
                     </tr>

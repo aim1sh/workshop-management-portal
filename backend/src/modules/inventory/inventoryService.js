@@ -9,6 +9,7 @@ import { getNextSequence } from '../../shared/sequence.js';
 import { calculateWeightedAverageCost } from './valuationService.js';
 import { requestApproval } from '../../shared/approvalEngine.js';
 import { logAudit } from '../../middleware/audit.js';
+import { postSynchronousJournalEntry, toMinorUnits, fromMinorUnits } from '../accounts/ledgerService.js';
 import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError, ConflictError } from '../../shared/errors.js';
 
 /**
@@ -765,6 +766,9 @@ export async function createCounterSale({
     throw new ValidationError('Customer name, dispensing location, and items are required.');
   }
 
+  if (new Set(items.map(item => String(item?.partId).toLowerCase())).size !== items.length) {
+    throw new ValidationError('Combine repeated parts into one sale line.');
+  }
   const create = async (client) => {
     const { rows: locations } = await client.query(
       `SELECT l.id FROM inventory_locations l JOIN workshops w ON w.id = $3 AND w.dealership_id = l.dealership_id
@@ -787,7 +791,8 @@ export async function createCounterSale({
       client,
     });
 
-    let subtotal = 0;
+    let subtotalPaisa = 0n;
+    let costPaisa = 0n;
     const saleLinesToInsert = [];
     const overrides = [];
 
@@ -801,7 +806,7 @@ export async function createCounterSale({
 
       // Lock store stock
       const { rows: plsRows } = await client.query(
-        `SELECT pls.id, pls.qty_on_hand, pls.qty_reserved, pls.unit_cost, p.name, p.sku, p.selling_price
+        `SELECT pls.id, pls.qty_on_hand, pls.qty_reserved, pls.unit_cost, p.name, p.sku, p.selling_price, p.category, p.unit
          FROM part_location_stocks pls
          JOIN parts p ON p.id = pls.part_id
          WHERE pls.part_id = $1 AND pls.location_id = $2 AND pls.dealership_id = $3
@@ -835,9 +840,13 @@ export async function createCounterSale({
         if (!allowPriceOverride) throw new ForbiddenError('Counter-sale price overrides require separate permission.');
         overrides.push({ partId, configuredPrice, unitPrice });
       }
-      const unitCost = parseFloat(pStock.unit_cost) || 0;
-      const lineTotal = Number((BigInt(Math.round(qty * 1000)) * BigInt(Math.round(unitPrice * 100)) + 500n) / 1000n) / 100;
-      subtotal += lineTotal;
+      const unitCost = pStock.unit_cost;
+      const quantityMilli = BigInt(Math.round(qty * 1000));
+      const linePaisa = (quantityMilli * toMinorUnits(unitPrice) + 500n) / 1000n;
+      const lineCostPaisa = (quantityMilli * toMinorUnits(unitCost) + 500n) / 1000n;
+      const lineTotal = fromMinorUnits(linePaisa);
+      subtotalPaisa += linePaisa;
+      costPaisa += lineCostPaisa;
 
       // Decrement stock
       const newQty = parseFloat(pStock.qty_on_hand) - qty;
@@ -860,8 +869,14 @@ export async function createCounterSale({
       });
     }
 
+    // Preserve the existing untaxed counter-sale pricing contract. Tax-inclusive
+    // and taxable checkout require a separate pricing/reconciliation review.
+    const subtotal = fromMinorUnits(subtotalPaisa);
     const taxAmount = 0;
-    const totalAmount = subtotal + taxAmount;
+    const totalAmount = subtotal;
+    if (subtotalPaisa <= 0n) throw new ValidationError('Counter sale must have a positive total.');
+    toMinorUnits(subtotal);
+    toMinorUnits(fromMinorUnits(costPaisa));
 
     // Insert counter_sales
     const { rows: csRows } = await client.query(
@@ -945,9 +960,39 @@ export async function createCounterSale({
       );
     }
 
+    // Accrual recognition and inventory cost are posted inside the same
+    // transaction as the stock movement and invoice. Checkout subsequently
+    // clears the receivable, rather than recognizing revenue a second time.
+    const { rows: ledgerAccounts } = await client.query(
+      `SELECT id, account_code, account_type FROM chart_of_accounts
+       WHERE dealership_id=$1 AND account_code=ANY($2::text[]) AND is_active`,
+      [dealershipId, ['1050','4020','5020','1070']]
+    );
+    const accounts = new Map(ledgerAccounts.map(account => [account.account_code, account]));
+    const account = (code, type) => {
+      const value = accounts.get(code);
+      if (value?.account_type !== type) throw new ConflictError('Missing or misconfigured counter-sale GL account '+code);
+      return value.id;
+    };
+    const lines = [
+      { accountId: account('1050','asset'), debitAmount: subtotal,
+        ...(customerId ? { partyType: 'customer', partyId: customerId } : {}) },
+      { accountId: account('4020','revenue'), creditAmount: subtotal },
+    ];
+    if (costPaisa > 0n) {
+      const cost = fromMinorUnits(costPaisa);
+      lines.push({ accountId: account('5020','cogs'), debitAmount: cost },
+                 { accountId: account('1070','asset'), creditAmount: cost });
+    }
+    const recognition = await postSynchronousJournalEntry(client, {
+      dealershipId, departmentCode:'DEP-PRT', referenceType:'invoice',
+      referenceId:invRows[0].id, narration:'Counter sale '+saleNumber,
+      user:{id:soldBy}, lines,
+    });
+
     await logAudit({
       client, workshopId, dealershipId,
-      metadata: { saleNumber, totalAmount, overrides },
+      metadata: { saleNumber, totalAmount, overrides, journalEntryId:recognition.id, cost:fromMinorUnits(costPaisa) },
       departmentCode: 'DEP-PRT',
       userId: soldBy,
       action: 'COUNTER_SALE_CREATED',
@@ -961,7 +1006,8 @@ export async function createCounterSale({
       saleNumber,
       invoiceNumber,
       invoiceId: invRows[0].id,
-      totalAmount,
+      totalAmount: Number(totalAmount),
+      journalEntryId: recognition.id,
       status: 'unpaid',
     };
   };

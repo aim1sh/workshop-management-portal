@@ -82,6 +82,17 @@ export function SettingsPage({ notify, drafts, setDrafts }: SettingsProps) {
   const [deletedSearch, setDeletedSearch] = useState("")
   const [isLoadingDeleted, setIsLoadingDeleted] = useState(false)
 
+  // Load persisted settings from PostgreSQL on mount
+  useEffect(() => {
+    fetchBackendApi<{ settings: SettingsDrafts }>("organization/settings")
+      .then((res) => {
+        if (res?.settings) {
+          setDrafts({ ...drafts, ...res.settings })
+        }
+      })
+      .catch(() => {})
+  }, [])
+
   useEffect(() => {
     const controls =
       formRef.current?.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
@@ -94,7 +105,7 @@ export function SettingsPage({ notify, drafts, setDrafts }: SettingsProps) {
         control.checked = Boolean(value)
       else control.value = String(value)
     })
-  }, [tab])
+  }, [tab, drafts])
 
   // Fetch deleted history when tab is opened
   useEffect(() => {
@@ -346,9 +357,30 @@ export function SettingsPage({ notify, drafts, setDrafts }: SettingsProps) {
                   })
                 setDrafts({ ...drafts, [tab]: values })
               }}
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault()
-                notify("Settings saved successfully.")
+                const values: Record<string, string | boolean> = {}
+                formRef.current
+                  ?.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+                    "input,select,textarea",
+                  )
+                  .forEach((control, index) => {
+                    values[String(index)] =
+                      control instanceof HTMLInputElement &&
+                      control.type === "checkbox"
+                        ? control.checked
+                        : control.value
+                  })
+                setDrafts({ ...drafts, [tab]: values })
+                try {
+                  const res = await fetchBackendApi<{ message?: string }>("organization/settings", {
+                    method: "PATCH",
+                    body: JSON.stringify({ tab, values }),
+                  })
+                  notify(res?.message || `${tab} saved to PostgreSQL.`)
+                } catch (err: any) {
+                  notify(err?.message || "Failed to persist settings.")
+                }
               }}
             >
               {tab === "Workshop profile" ? (

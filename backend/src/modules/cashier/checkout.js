@@ -76,7 +76,7 @@ async function issueReceipt(client, ctx, session, invoice, tenders, cashierId = 
     registration: invoice.registration,
   };
   const { rows: [receipt] } = await client.query(
-    `INSERT INTO cashier_receipts
+    `INSERT INTO pos_checkout_receipts
      (workshop_id, invoice_id, session_id, cashier_id, receipt_number, amount, remaining_balance, snapshot)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, receipt_number, amount, remaining_balance, issued_at, snapshot`,
     [ctx.workshopId, invoice.id, session.id, cashierId, reference, money(amount), money(remaining), snapshot]
@@ -133,6 +133,13 @@ export function checkout(ctx, payload, { invoiceId, direct = false } = {}) {
       }
       const invoice = await getInvoice(client, ctx, counterSale?.invoiceId ?? invoiceId, true);
       checkPayable(invoice, amount, expectedBalance);
+      // Never collect against an unrecognized receivable in the canonical GL.
+      const { rows: [recognized] } = await client.query(
+        `SELECT COUNT(*)::int AS count FROM journal_entries
+         WHERE dealership_id = $1 AND reference_type = 'invoice' AND reference_id = $2 AND status = 'posted'`,
+        [ctx.dealershipId, invoice.id]
+      );
+      if (recognized.count !== 1) throw new ConflictError('Invoice must have one verified posted recognition journal before checkout.');
       if (direct && amount !== dbCents(invoice.total)) {
         throw new ConflictError('Direct POS requires full settlement at the current catalog price. Review the cart and tenders.');
       }
@@ -163,6 +170,17 @@ export async function decidePendingPayment(ctx, id, payload) {
   const reason = requiredText(payload.reason, 'Verification note', 10, 500);
 
   return withTransaction(async (client) => {
+    const { rows: [reviewer] } = await client.query(
+      `SELECT 1 FROM workshop_memberships m JOIN workshops w ON w.id=m.workshop_id
+       JOIN users u ON u.id=m.user_id AND u.is_active
+       WHERE m.workshop_id=$1 AND m.user_id=$2 AND m.is_active AND w.dealership_id=$3
+       AND (m.role IN ('owner','director') OR EXISTS (
+         SELECT 1 FROM roles r JOIN role_permissions p ON p.role_id=r.id
+         WHERE r.dealership_id=w.dealership_id AND r.code=m.role
+           AND p.resource='cashier_review' AND p.can_approve))`,
+      [ctx.workshopId,ctx.actorId,ctx.dealershipId]
+    );
+    if (!reviewer) throw new ForbiddenError('Cashier payment review permission is required.');
     const { rows: [target] } = await client.query(
       'SELECT session_id FROM cashier_pending_payments WHERE workshop_id = $1 AND id = $2', [ctx.workshopId, id]
     );
@@ -178,12 +196,18 @@ export async function decidePendingPayment(ctx, id, payload) {
       if (payment.status === decision) return { status: payment.status, receiptId: payment.receipt_id };
       throw new ConflictError(`This payment has already been ${payment.status}.`);
     }
-    if (!ownerSession || ownerSession.closed_at) throw new ConflictError('The original cash session is closed.');
+    if (!ownerSession || ownerSession.status !== 'open' || ownerSession.closed_at) throw new ConflictError('The original cash session is closed.');
     const invoice = await getInvoice(client, ctx, payment.invoice_id, true);
     let receipt = null;
     if (decision === 'confirmed') {
       const amount = dbCents(payment.amount);
       checkPayable(invoice, amount, null, amount);
+      const { rows: [recognized] } = await client.query(
+        `SELECT COUNT(*)::int AS count FROM journal_entries
+         WHERE dealership_id=$1 AND reference_type='invoice' AND reference_id=$2 AND status='posted'`,
+        [ctx.dealershipId,invoice.id]
+      );
+      if (recognized.count !== 1) throw new ConflictError('Invoice recognition must be verified before confirmation.');
       receipt = await issueReceipt(client, ctx, ownerSession, invoice, [{
         method: payment.method, amount, tendered: null, change: null, reference: payment.external_reference,
       }], payment.cashier_id);

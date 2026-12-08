@@ -24,6 +24,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
+  Clock,
   FileCheck2,
   FileText,
   Gift,
@@ -37,6 +38,7 @@ import {
   Receipt,
   Search,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Star,
   Store,
@@ -88,11 +90,14 @@ import { AuditExplorerPage } from "./pages/Activity/AuditExplorerPage"
 import { ApprovalsPage } from "./pages/Approvals/ApprovalsPage"
 import CashierPage from "./pages/Cashier/CashierPage"
 import { getCashierNavigation } from "./pages/Cashier/navigation"
-import { PlatformAdminPage } from "./pages/Platform/PlatformAdminPage"
 import { ChartOfAccountsPage } from "./pages/Accounts/ChartOfAccountsPage"
 import { FinancialReportsPage } from "./pages/Accounts/FinancialReportsPage"
 import { BankRegisterPage } from "./pages/Accounts/BankRegisterPage"
 import { CashierTerminalPage } from "./pages/Cashier/CashierTerminalPage"
+import PlatformLayout from "./pages/Platform/PlatformLayout"
+import { SalesWorkspacePage } from "./pages/Sales/SalesWorkspacePage"
+import { AccountingPage } from "./pages/Accounting/AccountingPage"
+import { InsurancePage } from "./pages/Insurance/InsurancePage"
 import { AccessDenied } from "./components/auth/AccessDenied"
 import { hasPermission, isModuleEnabled, getAuthorizedLandingPage, type PermissionAction } from "./hooks/usePermissions"
 
@@ -170,13 +175,6 @@ const navGroups: NavGroup[] = [
       ["Audit Trail", "/activity/audit-trail", FileText, "approvals", "view", "audit_trail"],
     ],
   },
-  {
-    label: "PLATFORM GOVERNANCE",
-    items: [
-      ["Platform Console", "/platform", Building2, "platform", "view"],
-      ["Global Audit Trail", "/activity/audit-trail", FileText, "platform", "view"],
-    ],
-  },
 ]
 
 const NAV_ICON_MAP: Record<string, LucideIcon> = {
@@ -199,6 +197,10 @@ const NAV_ICON_MAP: Record<string, LucideIcon> = {
   Wallet,
   Settings,
   Building2,
+  BookOpen,
+  Landmark,
+  Receipt,
+  Clock,
 }
 
 const allNav = navGroups.flatMap((g) => g.items)
@@ -263,7 +265,7 @@ function AppContent() {
       ? tenantInfo.subscription
       : null
 
-  const cashierLinks = currentUser ? getCashierNavigation(currentUser) : []
+  const cashierLinks = currentUser && cashierRole ? getCashierNavigation(currentUser) : []
   const cashierView = location.pathname.startsWith("/cashier/") ? location.pathname.split("/")[2]
     : location.pathname === "/cashier" ? "" : null
   const activeCashierLink = cashierLinks.find(({ view, aliases }) => view === cashierView || (cashierView !== null && aliases?.includes(cashierView)))
@@ -274,6 +276,7 @@ function AppContent() {
     currentUser && !currentUser.isPlatformAdmin && tenantNavigation.length > 0
       ? (() => {
           const groupMap = new Map<string, NavItem[]>()
+          const seenRoutes = new Set<string>()
           for (const item of tenantNavigation) {
             const Icon = NAV_ICON_MAP[item.iconName] || FileText
             const navItem: NavItem = [
@@ -286,6 +289,22 @@ function AppContent() {
             ]
             if (!groupMap.has(item.group)) groupMap.set(item.group, [])
             groupMap.get(item.group)!.push(navItem)
+            seenRoutes.add(item.routePath)
+          }
+          const financeExtras: NavItem[] = [
+            ["Chart of Accounts & GL", "/accounts/chart-of-accounts", BookOpen, "accounts", "view", "gl_accounting"],
+            ["Financial Statements", "/accounts/reports", ChartNoAxesCombined, "accounts", "view", "gl_accounting"],
+            ["Bank Registers", "/accounts/bank-registers", Landmark, "accounts", "view", "gl_accounting"],
+            ["Cashier Terminal", "/cashier/terminal", Receipt, "cashier", "view", "cashier"],
+            ["POS Cashier Review", "/cashier/pending", Clock, "cashier_review", "view", "cashier"],
+          ]
+          const financeGroupKey = groupMap.has("FINANCE") ? "FINANCE" : "ACCOUNTS & FINANCE"
+          if (!groupMap.has(financeGroupKey)) groupMap.set(financeGroupKey, [])
+          for (const extra of financeExtras) {
+            if (!seenRoutes.has(extra[1])) {
+              groupMap.get(financeGroupKey)!.push(extra)
+              seenRoutes.add(extra[1])
+            }
           }
           return Array.from(groupMap.entries()).map(([label, items]) => ({ label, items }))
         })()
@@ -469,7 +488,7 @@ function AppContent() {
     }
 
     if (hasPermission(currentUser, "vehicles", "view")) {
-      fetchBackendApi<{ items: Array<{ vehicle: string; plate: string; owner: string; year: number | null; mileage: string }> }>("vehicles")
+      fetchBackendApi<{ items: Array<{ id: string; vehicle: string; plate: string; owner: string; year: number | null; mileage: string; vin?: string; engineNumber?: string }> }>("vehicles")
         .then((res) => {
           if (res?.items) {
             setData((prev) => ({
@@ -477,11 +496,13 @@ function AppContent() {
               vehicles: {
                 ...prev.vehicles,
                 rows: res.items.map((v) => ({
+                  id: v.id,
                   Vehicle: v.vehicle,
                   Registration: v.plate,
                   Customer: v.owner,
                   Year: v.year || "—",
                   Mileage: v.mileage,
+                  "Engine Number": v.engineNumber || "—",
                   "Last service": "—",
                 })),
               },
@@ -646,7 +667,11 @@ function AppContent() {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault()
-        searchRef.current?.focus()
+        if (searchRef.current && searchRef.current.offsetParent !== null) {
+          searchRef.current.focus()
+        } else {
+          setModal("search")
+        }
       }
     }
     window.addEventListener("keydown", handler)
@@ -676,8 +701,14 @@ function AppContent() {
   const open = (name: string) => setModal(name)
 
   const queryResults =
-    search.length > 1
+    search.trim().length > 0
       ? [
+          ...filteredNavGroups.flatMap((g) =>
+            g.items.map(([label, path]) => ({
+              text: `Page · ${label}`,
+              path,
+            })),
+          ),
           ...bookings.map((b) => ({
             text: `${b.id} · ${b.customer} · ${b.plate}`,
             path: "/bookings",
@@ -695,8 +726,8 @@ function AppContent() {
             path: "/vehicles",
           })),
         ]
-          .filter((r) => r.text.toLowerCase().includes(search.toLowerCase()))
-          .slice(0, 7)
+          .filter((r) => r.text.toLowerCase().includes(search.trim().toLowerCase()))
+          .slice(0, 8)
       : []
 
   const updateDirectory = async (key: string, row: Row) => {
@@ -718,6 +749,23 @@ function AppContent() {
           body: JSON.stringify({
             name: row.Name || row.name,
             phone: row.Phone || row.phone,
+          }),
+        })
+      } else if (key === "vehicles") {
+        const fullVeh = String(row.Vehicle || row.vehicle || "").trim();
+        const parts = fullVeh.split(" ");
+        const make = parts[0] || "Unknown";
+        const model = parts.slice(1).join(" ") || "Model";
+        await fetchBackendApi("vehicles", {
+          method: "POST",
+          body: JSON.stringify({
+            make,
+            model,
+            plate: row.Registration || row.plate,
+            year: row.Year && row.Year !== "—" ? parseInt(String(row.Year), 10) : null,
+            mileage: row.Mileage ? parseInt(String(row.Mileage).replace(/\D/g, ""), 10) : null,
+            vin: row.VIN || null,
+            engineNumber: row["Engine Number"] || null,
           }),
         })
       }
@@ -742,6 +790,9 @@ function AppContent() {
         }
       }}
     >
+      {currentUser?.isPlatformAdmin || currentUser?.role === "platform_super_admin" ? (
+        <PlatformLayout currentUser={currentUser} signOut={signOut} />
+      ) : (
       <div className={`app ${collapsed ? "is-collapsed" : ""}`}>
         {isWarningVisible && (
           <dialog className="modal" open style={{ zIndex: 100, maxWidth: "420px" }}>
@@ -1036,6 +1087,13 @@ function AppContent() {
               </select>
             </div>
             <button
+              className="icon-btn mobile-toggle"
+              onClick={() => open("search")}
+              aria-label="Search records"
+            >
+              <Search size={17} />
+            </button>
+            <button
               className="icon-btn"
               onClick={() => open("help")}
               aria-label="Help"
@@ -1130,14 +1188,8 @@ function AppContent() {
               }
             />
             <Route
-              path="/platform"
-              element={
-                currentUser?.isPlatformAdmin || currentUser?.role === "platform_super_admin" ? (
-                  <PlatformAdminPage />
-                ) : (
-                  <AccessDenied user={currentUser} resourceName="Platform Administration" />
-                )
-              }
+              path="/platform/*"
+              element={<AccessDenied user={currentUser} resourceName="Platform Administration" />}
             />
             <Route
               path="/bookings"
@@ -1477,7 +1529,7 @@ function AppContent() {
               path="/accounts/bank-registers"
               element={
                 hasPermission(currentUser, "accounts", "view") ? (
-                  <BankRegisterPage notify={notify} />
+                  <BankRegisterPage key={currentWorkshop?.id || getActiveWorkshopId()} notify={notify} canApprove={hasPermission(currentUser, "accounts", "approve")} />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Bank Registers" />
                 )
@@ -1487,7 +1539,11 @@ function AppContent() {
               path="/cashier/terminal"
               element={
                 hasPermission(currentUser, "cashier", "view") ? (
-                  <CashierTerminalPage notify={notify} />
+                  <CashierTerminalPage
+                    notify={notify}
+                    userId={currentUser?.id}
+                    canApprove={hasPermission(currentUser, "accounts", "approve")}
+                  />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Cashier Terminal" />
                 )
@@ -1569,6 +1625,38 @@ function AppContent() {
             <Route
               path="/notifications"
               element={<ActivityPage read={read} setRead={setRead} />}
+            />
+            <Route
+              path="/sales/leads"
+              element={modEnabled("sales_crm") && hasPermission(currentUser, "customers", "view") ? <SalesWorkspacePage section="leads" /> : <AccessDenied user={currentUser} resourceName="Customer Leads (CRM)" />}
+            />
+            <Route
+              path="/sales/stock"
+              element={modEnabled("showroom_stock") && hasPermission(currentUser, "vehicles", "view") ? <SalesWorkspacePage section="stock" /> : <AccessDenied user={currentUser} resourceName="Showroom Stock" />}
+            />
+            <Route
+              path="/sales/bookings"
+              element={modEnabled("sales_bookings") && hasPermission(currentUser, "bookings", "view") ? <SalesWorkspacePage section="bookings" /> : <AccessDenied user={currentUser} resourceName="Vehicle Bookings" />}
+            />
+            <Route
+              path="/sales/refunds"
+              element={modEnabled("sales_refunds") && hasPermission(currentUser, "invoices", "view") ? <SalesWorkspacePage section="refunds" /> : <AccessDenied user={currentUser} resourceName="Refunds & Cancellations" />}
+            />
+            <Route
+              path="/sales/deliveries"
+              element={modEnabled("sales_delivery") && hasPermission(currentUser, "vehicles", "view") ? <SalesWorkspacePage section="deliveries" /> : <AccessDenied user={currentUser} resourceName="Delivery / Gate Pass" />}
+            />
+            <Route
+              path="/sales/reports"
+              element={modEnabled("sales_reports") && hasPermission(currentUser, "reports", "view") ? <SalesWorkspacePage section="reports" /> : <AccessDenied user={currentUser} resourceName="Sales Reports" />}
+            />
+            <Route
+              path="/accounting"
+              element={modEnabled("gl_accounting") && hasPermission(currentUser, "accounts", "view") ? <AccountingPage /> : <AccessDenied user={currentUser} resourceName="Accounts & General Ledger" />}
+            />
+            <Route
+              path="/insurance"
+              element={modEnabled("insurance") && hasPermission(currentUser, "customers", "view") ? <InsurancePage /> : <AccessDenied user={currentUser} resourceName="Insurance & Claims" />}
             />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
@@ -1681,6 +1769,43 @@ function AppContent() {
           </Modal>
         )
       )}
+      {modal === "search" && (
+        <Modal title="Search Workshop" onClose={() => setModal("")}>
+          <div className="form">
+            <label>
+              Search bookings, work orders, customers, vehicles, or pages
+              <input
+                autoFocus
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Type to search..."
+              />
+            </label>
+            {queryResults.length > 0 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "260px", overflowY: "auto" }}>
+                {queryResults.map((r, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ justifyContent: "space-between", width: "100%" }}
+                    onClick={() => {
+                      navigate(r.path)
+                      setSearch("")
+                      setModal("")
+                    }}
+                  >
+                    <span>{r.text}</span>
+                    <ArrowUpRight size={14} />
+                  </button>
+                ))}
+              </div>
+            ) : search.trim() ? (
+              <p className="muted">No matching records or pages found.</p>
+            ) : null}
+          </div>
+        </Modal>
+      )}
       {["notifications", "account", "help", "workshop"].includes(modal) && (
         <Modal
           title={
@@ -1767,6 +1892,7 @@ function AppContent() {
         </Modal>
       )}
     </div>
+      )}
     </AuthGuard>
   )
 }

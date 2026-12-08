@@ -46,17 +46,13 @@ export function hasPermission(
 
   const role = (user.role || "").toLowerCase()
 
-  // Platform Super Admin
+  // Platform Super Admin — strictly isolated to platform administration resources
   if (user.isPlatformAdmin || role === "platform_super_admin") {
-    if (resource.startsWith("platform") || resource === "audit") {
-      return true
-    }
-    // Platform admin has oversight but doesn't perform local bay tasks
-    return action === "view"
+    return resource.startsWith("platform")
   }
 
   // Non-cashier roles cannot access cashier workspace features
-  if (!["cashier", "pos_cashier"].includes(role)) {
+  if (!["cashier", "pos_cashier", "accounts_manager", "director", "owner"].includes(role)) {
     if (["cashier", "cashier_review", "cashier_corrections", "cashier_movements", "counter_sales"].includes(resource)) {
       return false
     }

@@ -6,7 +6,7 @@ import type { Receipt, Session } from "./models"
 export const message = (error: unknown) => error instanceof Error ? error.message : "The request failed. Try again."
 export const errorStatus = (error: unknown) => (error as { status?: number } | undefined)?.status
 export function post<T>(path: string, body: object) {
-  return fetchBackendApi<T>(`cashier/${path}`, { method: "POST", body: JSON.stringify(body) })
+  return fetchBackendApi<T>(`cashier/workspace/${path === 'workspace' ? '' : path}`, { method: "POST", body: JSON.stringify(body) })
 }
 
 export function useCashQuery<T>(path: string | null, revision = 0) {
@@ -14,7 +14,7 @@ export function useCashQuery<T>(path: string | null, revision = 0) {
   useEffect(() => {
     if (!path) return
     const controller = new AbortController()
-    fetchBackendApi<T>(`cashier/${path}`, { signal: controller.signal }).then(
+    fetchBackendApi<T>(`cashier/workspace/${path === 'workspace' ? '' : path}`, { signal: controller.signal }).then(
       (data) => { if (!controller.signal.aborted) set({ path, revision, data }) },
       (error: unknown) => { if (!controller.signal.aborted) set({ path, revision, error: message(error) }) },
     )

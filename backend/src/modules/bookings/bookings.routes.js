@@ -244,7 +244,7 @@ router.post('/', requirePermission('bookings', 'create'), async (req, res, next)
       throw new ValidationError('Customer name and vehicle registration plate are required.');
     }
 
-    const bookingDate = date || '2024-10-24';
+    const bookingDate = date || new Date().toISOString().split('T')[0];
     const bookingTime = time || '10:00';
     // Format timestamp in Asia/Karachi timezone
     const scheduledTimestamp = `${bookingDate}T${bookingTime}:00+05:00`;

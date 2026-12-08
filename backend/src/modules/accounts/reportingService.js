@@ -40,8 +40,8 @@ export async function getTrialBalance({
       a.account_type,
       a.department_code,
       a.is_active,
-      COALESCE(SUM(l.debit_amount), 0.00) as total_debit,
-      COALESCE(SUM(l.credit_amount), 0.00) as total_credit
+      COALESCE(SUM(l.debit_amount) FILTER (WHERE e.id IS NOT NULL), 0.00) as total_debit,
+      COALESCE(SUM(l.credit_amount) FILTER (WHERE e.id IS NOT NULL), 0.00) as total_credit
     FROM chart_of_accounts a
     LEFT JOIN journal_lines l ON l.account_id = a.id
     LEFT JOIN journal_entries e ON e.id = l.entry_id AND e.status = 'posted' ${dateClause}

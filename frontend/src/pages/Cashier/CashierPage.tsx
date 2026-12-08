@@ -3,7 +3,7 @@ import { CircleUserRound, LogOut, RefreshCw, Store, Vault } from "lucide-react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import type { AuthUser } from "../../components/auth/AuthGuard"
 import { AccessDenied } from "../../components/auth/AccessDenied"
-import { getCashierNavigation, isCashierUser } from "./navigation"
+import { getCashierNavigation, isCashierUser, isDedicatedCashierRole } from "./navigation"
 import { hasPermission } from "../../hooks/usePermissions"
 import { DirectPos, InvoiceCheckout } from "./CheckoutPanel"
 import { ClosingPanel, SessionPanel } from "./SessionPanel"
@@ -46,7 +46,9 @@ export default function CashierPage({ user, workshopId, logout }: { user: AuthUs
   const records = { code, timezone, revision, refresh, canReview }
   const sessionProps = workspace && { workspace, revision, refresh, canOpen, canClose, canReview, canDecide }
   const checkoutProps = { session, code, revision, refresh, canCollect, canCorrect, actions: checkout }
-  const active = getCashierNavigation(user).some((item) => item.view === view || item.aliases?.includes(view))
+  const navItems = getCashierNavigation(user)
+  const active = navItems.some((item) => item.view === view || item.aliases?.includes(view))
+  const showReviewerNav = !isDedicatedCashierRole(user) && navItems.length > 0
 
   return <div className="cash-workspace">
     <header className="cash-hero cash-no-print">
@@ -60,6 +62,12 @@ export default function CashierPage({ user, workshopId, logout }: { user: AuthUs
         <button className="cash-icon" type="button" onClick={refresh} title="Refresh cashier workspace" aria-label="Refresh cashier workspace"><RefreshCw size={18} /></button>
       </div>
     </header>
+    {showReviewerNav && <nav className="cash-row cash-no-print" aria-label="Cashier workspace sections" style={{ flexWrap: "wrap", gap: "8px" }}>
+      {navItems.map((item) => {
+        const isCurrent = item.view === view || item.aliases?.includes(view) || (!view && item.view === (canPos ? "" : "invoices"))
+        return <Link key={item.path} to={item.path} className={isCurrent ? "cash-primary" : "cash-secondary"}>{item.label}</Link>
+      })}
+    </nav>}
     {session ? <div className="cash-metrics cash-no-print">
       <div><span>Expected drawer cash</span><strong>{currency(session.totals.expected_cash, code)}</strong></div>
       <div><span>Cash retained</span><strong>{currency(session.totals.cash_receipts, code)}</strong></div>

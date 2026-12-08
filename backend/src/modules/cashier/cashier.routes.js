@@ -14,12 +14,13 @@ import {
   listBankTransactions,
   reconcileBankTransaction,
 } from './cashierService.js';
-import { DEFAULT_WORKSHOP_ID, requirePermission } from '../../middleware/auth.js';
+import { requirePermission } from '../../middleware/auth.js';
 import { query, withTransaction } from '../../shared/db.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../shared/errors.js';
 import {
   auditCashier, cashierContext, invoiceDetails, invoiceQueue, paymentMethods, requiredText,
 } from './cashierData.js';
+import { listUnsettledPosPayments, settlePosPayment } from '../finance/posBankSettlement.js';
 import { checkout, decidePendingPayment } from './checkout.js';
 import { closeSession, executeCorrection, getSession, openSession, requestCorrection } from './reconciliation.js';
 
@@ -42,11 +43,12 @@ async function getReceiptDealership(req) {
  */
 router.post('/sessions/open', requirePermission('cashier', 'create'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
     const { openingCash, terminalId } = req.body;
 
     const session = await openCashierSession({
       dealershipId,
+      workshopId: req.workshopId,
       cashierId: req.user.id,
       openingCash: openingCash || '0.00',
       terminalId,
@@ -68,10 +70,11 @@ router.post('/sessions/open', requirePermission('cashier', 'create'), async (req
  */
 router.get('/sessions/current', requirePermission('cashier', 'view'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
 
     const session = await getCurrentCashierSession({
       dealershipId,
+      workshopId: req.workshopId,
       cashierId: req.user.id,
     });
 
@@ -90,11 +93,12 @@ router.get('/sessions/current', requirePermission('cashier', 'view'), async (req
  */
 router.get('/sessions', requirePermission('cashier', 'view'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
     const { status, limit = 50, offset = 0 } = req.query;
 
     let sql = `
-      SELECT s.*, u.full_name as cashier_name, r.full_name as reconciled_by_name
+      SELECT s.*, u.full_name as cashier_name, r.full_name as reconciled_by_name,
+             EXISTS (SELECT 1 FROM cashier_closings cc WHERE cc.session_id = s.id) AS has_pos_closing
       FROM cashier_sessions s
       JOIN users u ON u.id = s.cashier_id
       LEFT JOIN users r ON r.id = s.reconciled_by
@@ -128,7 +132,7 @@ router.get('/sessions', requirePermission('cashier', 'view'), async (req, res, n
  */
 router.post('/sessions/:id/close', requirePermission('cashier', 'create'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
     const { actualCashCounted, denominationBreakdown, discrepancyReason } = req.body;
 
     const result = await closeCashierSession({
@@ -155,7 +159,7 @@ router.post('/sessions/:id/close', requirePermission('cashier', 'create'), async
  */
 router.post('/sessions/:id/approve-discrepancy', requirePermission('accounts', 'approve'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
     const { notes } = req.body;
 
     const result = await approveCashierDiscrepancy({
@@ -181,7 +185,7 @@ router.post('/sessions/:id/approve-discrepancy', requirePermission('accounts', '
  */
 router.post('/payouts', requirePermission('cashier', 'create'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
     const { sessionId, payoutType, amount, recipientName, referenceType, referenceId } = req.body;
 
     const result = await recordCashierPayout({
@@ -231,6 +235,7 @@ router.post('/receipts', requirePermission('cashier', 'create'), async (req, res
     } = req.body;
 
     const result = await issueCashierReceipt({
+      workshopId: req.workshopId,
       dealershipId,
       sessionId,
       payerId,
@@ -265,7 +270,7 @@ router.post('/receipts', requirePermission('cashier', 'create'), async (req, res
  */
 router.get('/receipts', requirePermission('cashier', 'view'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
     const { sessionId, paymentMethod, sourceType, status, limit, offset } = req.query;
 
     const receipts = await listCashierReceipts({
@@ -294,7 +299,7 @@ router.get('/receipts', requirePermission('cashier', 'view'), async (req, res, n
  */
 router.post('/receipts/:id/reversal', requirePermission('cashier', 'create'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
     const { reversalType, reason } = req.body;
 
     const reversal = await requestReceiptReversal({
@@ -321,7 +326,7 @@ router.post('/receipts/:id/reversal', requirePermission('cashier', 'create'), as
  */
 router.get('/reversals', requirePermission('cashier', 'view'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
     const { status } = req.query;
 
     let sql = `
@@ -359,7 +364,7 @@ router.get('/reversals', requirePermission('cashier', 'view'), async (req, res, 
  */
 router.post('/reversals/:id/approve', requirePermission('accounts', 'approve'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
 
     const result = await approveReceiptReversal({
       reversalId: req.params.id,
@@ -397,7 +402,7 @@ router.get('/receipt-bank-accounts', requirePermission('cashier', 'create'), asy
  */
 router.get('/bank-accounts', requirePermission('accounts', 'view'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
     const bankAccounts = await listBankAccounts(dealershipId);
 
     res.json({
@@ -416,7 +421,7 @@ router.get('/bank-accounts', requirePermission('accounts', 'view'), async (req, 
  */
 router.get('/bank-transactions', requirePermission('accounts', 'view'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
     const { bankAccountId, reconciled, limit, offset } = req.query;
 
     const transactions = await listBankTransactions({
@@ -443,7 +448,7 @@ router.get('/bank-transactions', requirePermission('accounts', 'view'), async (r
  */
 router.post('/bank-transactions/:id/reconcile', requirePermission('accounts', 'approve'), async (req, res, next) => {
   try {
-    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const dealershipId = await getReceiptDealership(req);
 
     const transaction = await reconcileBankTransaction({
       transactionId: req.params.id,
@@ -461,6 +466,20 @@ router.post('/bank-transactions/:id/reconcile', requirePermission('accounts', 'a
   }
 });
 
+// Account-manager settlement remains separate from cashier collection.
+router.get('/bank-settlements/pending', requirePermission('accounts', 'approve'), async (req, res, next) => {
+  try {
+    if (!req.membership || req.membership.isPlatformAdmin || !req.dealershipId) throw new ForbiddenError('Active business membership required.');
+    res.json({ items: await listUnsettledPosPayments(cashierContext(req)) });
+  } catch (err) { next(err); }
+});
+router.post('/bank-settlements', requirePermission('accounts', 'approve'), async (req, res, next) => {
+  try {
+    if (!req.membership || req.membership.isPlatformAdmin || !req.dealershipId) throw new ForbiddenError('Active business membership required.');
+    res.status(201).json({ success: true, settlement: await settlePosPayment(cashierContext(req), req.body || {}) });
+  } catch (err) { next(err); }
+});
+
 const db = { query };
 const read = requirePermission('cashier', 'view');
 const collect = [requirePermission('cashier', 'create'), requirePermission('payments', 'create')];
@@ -469,14 +488,16 @@ const canReview = (req) => Boolean(req.membership?.isSuper || req.membership?.ac
 const wrap = (handler) => (req, res) => handler(cashierContext(req), req, res);
 const sendItems = (res, rows) => res.json({ items: rows });
 
-router.use((req, res, next) => {
+const workspace = Router();
+router.use('/workspace', workspace);
+workspace.use((req, res, next) => {
   if (!req.membership || req.membership.isPlatformAdmin) {
     return next(new ForbiddenError('An active business membership is required for cashier operations.'));
   }
   next();
 });
 
-router.get('/workspace', read, wrap(async (ctx, req, res) => {
+workspace.get('/', read, wrap(async (ctx, req, res) => {
   const [business, registers, session] = await Promise.all([
     query('SELECT name, currency_code, timezone FROM workshops WHERE id = $1', [ctx.workshopId]),
     query(
@@ -489,7 +510,7 @@ router.get('/workspace', read, wrap(async (ctx, req, res) => {
   res.json({ business: business.rows[0], employee: req.user.fullName, session, registers: registers.rows });
 }));
 
-router.post('/registers', requirePermission('cashier_review', 'approve'), wrap(async (ctx, req, res) => {
+workspace.post('/registers', requirePermission('cashier_review', 'approve'), wrap(async (ctx, req, res) => {
   const code = requiredText(req.body.code, 'Register code', 1, 20).toUpperCase();
   const name = requiredText(req.body.name, 'Register name', 1, 100);
   const register = await withTransaction(async (client) => {
@@ -503,10 +524,10 @@ router.post('/registers', requirePermission('cashier_review', 'approve'), wrap(a
   res.status(201).json(register);
 }));
 
-router.post('/sessions', requirePermission('cashier', 'create'), wrap(async (ctx, req, res) => {
+workspace.post('/sessions', requirePermission('cashier', 'create'), wrap(async (ctx, req, res) => {
   res.status(201).json(await openSession(ctx, req.body));
 }));
-router.get('/sessions', read, wrap(async (ctx, req, res) => {
+workspace.get('/sessions', read, wrap(async (ctx, req, res) => {
   const { rows } = await query(
     `SELECT s.*, c.expected_cash, c.counted_cash, c.variance, a.status AS approval_status
      FROM cashier_sessions s LEFT JOIN LATERAL (
@@ -517,24 +538,24 @@ router.get('/sessions', read, wrap(async (ctx, req, res) => {
   );
   sendItems(res, rows);
 }));
-router.get('/sessions/:id', read, wrap(async (ctx, req, res) => {
+workspace.get('/sessions/:id', read, wrap(async (ctx, req, res) => {
   res.json(await getSession(ctx, req.params.id, canReview(req)));
 }));
-router.post('/sessions/:id/close', requirePermission('cashier', 'edit'), wrap(async (ctx, req, res) => {
+workspace.post('/sessions/:id/close', requirePermission('cashier', 'edit'), wrap(async (ctx, req, res) => {
   res.json(await closeSession(ctx, req.params.id, req.body));
 }));
 
-router.get('/invoices', read, requirePermission('invoices', 'view'), wrap(async (ctx, req, res) => {
+workspace.get('/invoices', read, requirePermission('invoices', 'view'), wrap(async (ctx, req, res) => {
   sendItems(res, await invoiceQueue(db, ctx, typeof req.query.q === 'string' ? req.query.q : ''));
 }));
-router.get('/invoices/:id', read, requirePermission('invoices', 'view'), wrap(async (ctx, req, res) => {
+workspace.get('/invoices/:id', read, requirePermission('invoices', 'view'), wrap(async (ctx, req, res) => {
   res.json(await invoiceDetails(db, ctx, req.params.id));
 }));
-router.post('/invoices/:id/checkout', ...collect, wrap(async (ctx, req, res) => {
+workspace.post('/invoices/:id/checkout', ...collect, wrap(async (ctx, req, res) => {
   res.status(201).json(await checkout(ctx, req.body, { invoiceId: req.params.id }));
 }));
 
-router.get('/pos', read, requirePermission('counter_sales', 'create'), wrap(async (ctx, req, res) => {
+workspace.get('/pos', read, requirePermission('counter_sales', 'create'), wrap(async (ctx, req, res) => {
   const requestedLocation = typeof req.query.locationId === 'string' && req.query.locationId ? req.query.locationId : null;
   const search = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
   const category = typeof req.query.category === 'string' ? req.query.category.slice(0, 60) : '';
@@ -572,23 +593,23 @@ router.get('/pos', read, requirePermission('counter_sales', 'create'), wrap(asyn
   ]);
   res.json({ locations, locationId, parts: parts.rows, customers: customers.rows, categories: categories.rows.map((row) => row.category) });
 }));
-router.post('/pos/checkout', ...collect, requirePermission('counter_sales', 'create'), wrap(async (ctx, req, res) => {
+workspace.post('/pos/checkout', ...collect, requirePermission('counter_sales', 'create'), wrap(async (ctx, req, res) => {
   res.status(201).json(await checkout(ctx, req.body, { direct: true }));
 }));
 
-router.get('/pending', read, wrap(async (ctx, req, res) => {
+workspace.get('/pending', read, wrap(async (ctx, req, res) => {
   const { rows } = await query(
     `SELECT p.*, i.reference AS invoice_reference, s.cashier_name, r.receipt_number
      FROM cashier_pending_payments p JOIN invoices i ON i.id = p.invoice_id AND i.workshop_id = p.workshop_id
      JOIN cashier_sessions s ON s.id = p.session_id AND s.workshop_id = p.workshop_id
-     LEFT JOIN cashier_receipts r ON r.id = p.receipt_id AND r.workshop_id = p.workshop_id
+     LEFT JOIN pos_checkout_receipts r ON r.id = p.receipt_id AND r.workshop_id = p.workshop_id
      WHERE p.workshop_id = $1 AND ($2 OR p.cashier_id = $3)
      ORDER BY (p.status = 'pending') DESC, p.created_at DESC, p.id LIMIT 50 OFFSET $4`,
     [ctx.workshopId, canReview(req), ctx.actorId, offset(req)]
   );
   sendItems(res, rows);
 }));
-router.post('/pending/:id/decide', requirePermission('cashier_review', 'approve'), wrap(async (ctx, req, res) => {
+workspace.post('/pending/:id/decide', requirePermission('cashier_review', 'approve'), wrap(async (ctx, req, res) => {
   res.json(await decidePendingPayment(ctx, req.params.id, req.body));
 }));
 
@@ -596,7 +617,7 @@ const receiptSelect = `
   SELECT r.id, r.receipt_number, r.amount, r.remaining_balance, r.snapshot, r.issued_at,
     CASE WHEN coalesce(correction.total, 0) = 0 THEN 'confirmed'
          WHEN correction.total = r.amount THEN 'corrected' ELSE 'partially_corrected' END AS status
-  FROM cashier_receipts r LEFT JOIN LATERAL (
+  FROM pos_checkout_receipts r LEFT JOIN LATERAL (
     SELECT sum(cr.amount) AS total FROM payments p
     JOIN cashier_requests cr ON cr.payment_id = p.id AND cr.workshop_id = p.workshop_id
     JOIN cashier_effects ef ON ef.request_id = cr.id AND ef.workshop_id = cr.workshop_id
@@ -635,7 +656,7 @@ function historyFilters(req, params) {
   return clauses.length ? ` AND ${clauses.join(' AND ')}` : '';
 }
 
-router.get('/receipts', read, requirePermission('payments', 'view'), wrap(async (ctx, req, res) => {
+workspace.get('/receipts', read, requirePermission('payments', 'view'), wrap(async (ctx, req, res) => {
   const params = [ctx.workshopId, canReview(req), ctx.actorId];
   const filters = historyFilters(req, params);
   params.push(offset(req));
@@ -644,7 +665,7 @@ router.get('/receipts', read, requirePermission('payments', 'view'), wrap(async 
   );
   sendItems(res, rows);
 }));
-router.get('/receipts/:id', read, requirePermission('payments', 'view'), wrap(async (ctx, req, res) => {
+workspace.get('/receipts/:id', read, requirePermission('payments', 'view'), wrap(async (ctx, req, res) => {
   const { rows: [receipt] } = await query(`${receiptSelect} AND (r.id::text = $4 OR r.receipt_number = $4)`,
     [ctx.workshopId, canReview(req), ctx.actorId, req.params.id]);
   if (!receipt) throw new NotFoundError('Receipt');
@@ -657,7 +678,7 @@ router.get('/receipts/:id', read, requirePermission('payments', 'view'), wrap(as
   res.json({ ...receipt, payments });
 }));
 
-router.get('/requests', read, wrap(async (ctx, req, res) => {
+workspace.get('/requests', read, wrap(async (ctx, req, res) => {
   const { rows } = await query(
     `SELECT cr.*, coalesce(r.snapshot->>'invoiceReference', i.reference) AS invoice_reference,
        p.payment_method, p.reference_num, r.receipt_number, u.full_name AS requester,
@@ -668,7 +689,7 @@ router.get('/requests', read, wrap(async (ctx, req, res) => {
      LEFT JOIN cashier_effects e ON e.request_id = cr.id AND e.workshop_id = cr.workshop_id
      LEFT JOIN payments p ON p.id = cr.payment_id AND p.workshop_id = cr.workshop_id
      LEFT JOIN invoices i ON i.id = p.invoice_id AND i.workshop_id = p.workshop_id
-     LEFT JOIN cashier_receipts r ON r.id = p.receipt_id AND r.workshop_id = p.workshop_id
+     LEFT JOIN pos_checkout_receipts r ON r.id = p.receipt_id AND r.workshop_id = p.workshop_id
      WHERE cr.workshop_id = $1 AND ($3 OR cr.requested_by = $4)
      ORDER BY cr.created_at DESC, cr.id LIMIT 50 OFFSET $5`, [ctx.workshopId, ctx.dealershipId, canReview(req), ctx.actorId, offset(req)]
   );
@@ -678,10 +699,10 @@ function requestPermission(req, res, next) {
   const resource = ['cash_in', 'cash_out'].includes(req.body.kind) ? 'cashier_movements' : 'cashier_corrections';
   requirePermission(resource, 'create')(req, res, next);
 }
-router.post('/requests', read, requestPermission, wrap(async (ctx, req, res) => {
+workspace.post('/requests', read, requestPermission, wrap(async (ctx, req, res) => {
   res.status(201).json(await requestCorrection(ctx, req.body));
 }));
-router.post('/requests/:id/execute', requirePermission('cashier', 'create'), wrap(async (ctx, req, res) => {
+workspace.post('/requests/:id/execute', requirePermission('cashier', 'create'), wrap(async (ctx, req, res) => {
   const { rows: [request] } = await query('SELECT kind FROM cashier_requests WHERE workshop_id = $1 AND id = $2',
     [ctx.workshopId, req.params.id]);
   if (!request) throw new NotFoundError('Correction request');
@@ -690,7 +711,7 @@ router.post('/requests/:id/execute', requirePermission('cashier', 'create'), wra
   res.json(await executeCorrection(ctx, req.params.id, req.body, canReview(req)));
 }));
 
-router.get('/journal', review, wrap(async (ctx, req, res) => {
+workspace.get('/journal', review, wrap(async (ctx, req, res) => {
   const { rows } = await query(
     `SELECT j.*, d.name AS debit_name, c.name AS credit_name, i.reference AS invoice_reference
      FROM finance_cashier_journal j JOIN finance_cashier_accounts d ON d.code = j.debit_account

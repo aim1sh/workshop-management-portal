@@ -1,13 +1,50 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../../shared/db.js';
-import { ForbiddenError, NotFoundError, ValidationError } from '../../shared/errors.js';
+import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from '../../shared/errors.js';
+import { logAudit } from '../../middleware/audit.js';
 import { cashierContext } from '../cashier/cashierData.js';
 import { getNextSequence } from '../../shared/sequence.js';
 import { checkout } from '../cashier/checkout.js';
 import { DEFAULT_WORKSHOP_ID, DEFAULT_USER_ID, requirePermission } from '../../middleware/auth.js';
 import { requestApproval } from '../../shared/approvalEngine.js';
 
+import { postSynchronousJournalEntry, toMinorUnits, fromMinorUnits } from '../accounts/ledgerService.js';
+
 const router = Router();
+
+async function recognizeInvoice(client, req, invoice, customerId, lines, tax, discount, issuedAt) {
+  const revenue = new Map();
+  const codes = { labor: '4010', part: '4020' };
+  for (const line of lines) {
+    const amount = toMinorUnits(line.lineTotal);
+    if (!amount) continue;
+    const code = codes[line.itemType];
+    if (!code) throw new ValidationError('Select a revenue classification before issuing this invoice.');
+    revenue.set(code, (revenue.get(code) || 0n) + amount);
+  }
+  if (Number(discount)) {
+    if (revenue.size !== 1) throw new ValidationError('An invoice spanning revenue accounts requires an approved discount allocation.');
+    const [code, gross] = revenue.entries().next().value;
+    if (toMinorUnits(discount) > gross) throw new ValidationError('Discount exceeds the revenue amount.');
+    revenue.set(code, gross - toMinorUnits(discount));
+  }
+  if (Number(tax)) revenue.set('2050', toMinorUnits(tax));
+  if (!toMinorUnits(invoice.total)) return;
+  const { rows } = await client.query(
+    'SELECT id, account_code FROM chart_of_accounts WHERE dealership_id=$1 AND is_active AND account_code=ANY($2)',
+    [req.dealershipId, ['1050', ...revenue.keys()]]
+  );
+  const accounts = new Map(rows.map(row => [row.account_code, row.id]));
+  await postSynchronousJournalEntry(client, {
+    dealershipId: req.dealershipId, departmentCode: 'DEP-ACC', entryDate: issuedAt,
+    referenceType: 'invoice', referenceId: invoice.id, narration: 'Issue invoice ' + invoice.reference, user: req.user,
+    lines: [
+      { accountId: accounts.get('1050'), debitAmount: invoice.total, ...(customerId && { partyType: 'customer', partyId: customerId }) },
+      ...Array.from(revenue).filter(([, amount]) => amount > 0n).map(([code, amount]) =>
+        ({ accountId: accounts.get(code), creditAmount: fromMinorUnits(amount) })),
+    ],
+  });
+}
 
 // Configurable limit for discount approvals
 const DISCOUNT_APPROVAL_THRESHOLD = 5000;
@@ -94,7 +131,7 @@ router.get('/', requirePermission('invoices', 'view'), async (req, res, next) =>
         balance: Math.max(0, Number(r.balance_due)),
         status: displayStatus,
         rawStatus: r.db_status,
-        date: r.issue_date ? new Date(r.issue_date).toISOString().split('T')[0] : '2024-10-24',
+        date: r.issue_date ? new Date(r.issue_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
         dueDate: r.due_date ? new Date(r.due_date).toISOString().split('T')[0] : '2024-10-31',
         voidReason: r.void_reason || null,
         voidedAt: r.voided_at || null,
@@ -110,6 +147,7 @@ router.get('/', requirePermission('invoices', 'view'), async (req, res, next) =>
 // POST /api/invoices
 router.post('/', requirePermission('invoices', 'create'), async (req, res, next) => {
   try {
+    if (Object.hasOwn(req.body, 'lineItems')) return next('route');
     if (req.membership.isPlatformAdmin) throw new ForbiddenError('An active business membership is required.');
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
     const actorId = req.user?.id || DEFAULT_USER_ID;
@@ -177,8 +215,10 @@ router.post('/', requirePermission('invoices', 'create'), async (req, res, next)
       );
       await client.query(
         `INSERT INTO invoice_line_items (invoice_id, item_type, description, quantity, unit_price, line_total)
-         VALUES ($1,'other',$2,$3,$4,$5)`, [invoice.id, workOrderId ? 'Workshop service' : 'Invoice item', parsedQuantity, parsedAmount, parsedTotal]
+         VALUES ($1,$6,$2,$3,$4,$5)`, [invoice.id, workOrderId ? 'Workshop service' : 'Invoice item', parsedQuantity, parsedAmount, parsedTotal, req.body.itemType || 'other']
       );
+      if (issuedStatus === 'issued') await recognizeInvoice(client, req, invoice, customerId,
+        [{ itemType: req.body.itemType, lineTotal: parsedTotal }], 0, 0, issuedAt || new Date());
       return invoice;
     });
 
@@ -327,6 +367,7 @@ router.post('/', requirePermission('invoices', 'create'), async (req, res, next)
       idempotencyKey,
     } = req.body;
 
+    if (req.membership.isPlatformAdmin) throw new ForbiddenError('An active business membership is required.');
     if (!customerId) {
       throw new ValidationError('Customer selection is required.');
     }
@@ -372,6 +413,13 @@ router.post('/', requirePermission('invoices', 'create'), async (req, res, next)
     const calculatedTotal = Math.max(0, calculatedSubtotal - numDiscount + numTax);
 
     const result = await withTransaction(async (client) => {
+      const customer = await client.query('SELECT id FROM customers WHERE id=$1 AND workshop_id=$2', [customerId, workshopId]);
+      if (!customer.rowCount) throw new NotFoundError('Customer');
+      if (workOrderId) {
+        const job = await client.query('SELECT id FROM work_orders WHERE id=$1 AND workshop_id=$2 AND customer_id=$3 FOR UPDATE',
+          [workOrderId, workshopId, customerId]);
+        if (!job.rowCount) throw new NotFoundError('Customer work order');
+      }
       // Prevent duplicate invoices for the same work order
       if (workOrderId) {
         const { rows: existing } = await client.query(
@@ -398,19 +446,9 @@ router.post('/', requirePermission('invoices', 'create'), async (req, res, next)
         throw new ValidationError(`Duplicate invoice submission detected: an identical invoice was just created under ${dupCheck[0].reference}.`);
       }
 
-      // 1. Auto-generate sequential invoice reference: INV-3025, INV-3026...
-      const { rows: maxRows } = await client.query(
-        `SELECT reference FROM invoices WHERE reference ~ '^INV-[0-9]+$' ORDER BY reference DESC LIMIT 1`
-      );
-      let nextNum = 3025;
-      if (maxRows.length > 0) {
-        const lastRef = maxRows[0].reference;
-        const parsed = parseInt(lastRef.replace('INV-', ''), 10);
-        if (!isNaN(parsed) && parsed >= nextNum) {
-          nextNum = parsed + 1;
-        }
-      }
-      const invoiceRef = `INV-${nextNum}`;
+      const invoiceRef = await getNextSequence({
+        dealershipId: req.dealershipId, departmentCode: 'DEP-ACC', documentType: 'sales_invoice', client,
+      });
 
       // 2. Insert invoice record
       const { rows: newInv } = await client.query(
@@ -449,6 +487,7 @@ router.post('/', requirePermission('invoices', 'create'), async (req, res, next)
         );
       }
 
+      await recognizeInvoice(client, req, createdInvoice, customerId, validatedLines, numTax, numDiscount, issuedAt);
       return {
         id: createdInvoice.reference,
         dbId: createdInvoice.id,
@@ -467,7 +506,7 @@ router.post('/', requirePermission('invoices', 'create'), async (req, res, next)
     if (result.approvalRequested) {
       try {
         const appReq = await requestApproval({
-          dealershipId: workshopId,
+          dealershipId: req.dealershipId || workshopId,
           departmentCode: 'DEP-ACC',
           approvalCategory: 'discount',
           referenceType: 'invoice',
@@ -490,7 +529,7 @@ router.post('/', requirePermission('invoices', 'create'), async (req, res, next)
 
     await logAudit({
       workshopId,
-      dealershipId: workshopId,
+      dealershipId: req.dealershipId || workshopId,
       departmentCode: 'DEP-ACC',
       actorId,
       action: 'INVOICE_CREATED',
@@ -516,157 +555,37 @@ router.post('/', requirePermission('invoices', 'create'), async (req, res, next)
 });
 
 // POST /api/invoices/:id/payments (Collect and record invoice payment)
-router.post('/:id/payments', requirePermission('payments', 'create'), async (req, res, next) => {
+router.post('/:id/payments', requirePermission('payments', 'create'), requirePermission('cashier', 'create'), async (req, res, next) => {
   try {
     const { amount, method, reference, date, idempotencyKey, cashTendered, sessionId, expectedBalance } = req.body;
-
-    // Cashier session checkout integration if sessionId is provided
-    if (sessionId) {
-      if (req.membership?.isPlatformAdmin) throw new ForbiddenError('An active business membership is required.');
-      const { receipt } = await checkout(cashierContext(req), {
-        key: idempotencyKey || req.get('Idempotency-Key'), sessionId, expectedBalance,
-        tenders: [{ amount, method: method || 'cash', reference, tendered: cashTendered }],
-      }, { invoiceId: req.params.id });
-      const [payment] = receipt.payments;
-      return res.status(201).json({
-        paymentId: payment.id, reference: receipt.receipt_number, receiptNumber: receipt.receipt_number, amount: Number(payment.amount),
-        remainingBalance: Number(receipt.remaining_balance),
-        invoiceStatus: Number(receipt.remaining_balance) === 0 ? 'paid' : 'partially_paid',
-        receipt,
-      });
+    const effectiveIdempotencyKey = String(idempotencyKey || req.get('Idempotency-Key') || '').trim();
+    if (!effectiveIdempotencyKey) {
+      throw new ValidationError('Idempotency key is required (Idempotency-Key header or idempotencyKey field).');
     }
 
-    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
-    const actorId = req.user?.id || DEFAULT_USER_ID;
-    const { id } = req.params;
-
-    const payAmount = parseFloat(amount);
-    if (isNaN(payAmount) || payAmount <= 0) {
-      throw new ValidationError('Payment amount must be greater than zero.');
-    }
-
-    const { rows: invRows } = await query(
-      `SELECT id, reference, total, amount_paid, (total - amount_paid) as balance_due, customer_id, status 
-       FROM invoices 
-       WHERE workshop_id = $1 AND (reference = $2 OR id::text = $2)`,
-      [workshopId, id]
-    );
-
-    if (invRows.length === 0) {
-      throw new NotFoundError('Invoice');
-    }
-
-    const invoice = invRows[0];
-
-    if (invoice.status === 'voided') {
-      throw new BusinessRuleError('Cannot record payment against a voided invoice.');
-    }
-
-    const balanceDue = Number(invoice.balance_due);
-    if (payAmount > balanceDue + 0.01) {
-      throw new BusinessRuleError(`Payment amount (PKR ${payAmount.toLocaleString()}) exceeds balance due (PKR ${balanceDue.toLocaleString()}).`);
-    }
-
-    const result = await withTransaction(async (client) => {
-      // 1. Check idempotency
-      if (idempotencyKey) {
-        const { rows: existing } = await client.query(
-          `SELECT id, reference_num, amount, payment_method, paid_at FROM payments WHERE idempotency_key = $1`,
-          [idempotencyKey]
-        );
-        if (existing.length > 0) {
-          const ex = existing[0];
-          return {
-            cached: true,
-            paymentId: ex.id,
-            reference: ex.reference_num,
-            receiptNumber: ex.reference_num,
-            amount: Number(ex.amount),
-            remainingBalance: balanceDue,
-            invoiceStatus: deriveInvoiceStatus(invoice.status, invoice.total, invoice.amount_paid),
-          };
-        }
-      }
-
-      // 2. Generate numbered receipt reference: PAY-502, PAY-503...
-      const { rows: maxPay } = await client.query(
-        `SELECT reference_num FROM payments WHERE reference_num ~ '^PAY-[0-9]+$' ORDER BY reference_num DESC LIMIT 1`
-      );
-      let nextPayNum = 502;
-      if (maxPay.length > 0) {
-        const parsed = parseInt(maxPay[0].reference_num.replace('PAY-', ''), 10);
-        if (!isNaN(parsed) && parsed >= nextPayNum) {
-          nextPayNum = parsed + 1;
-        }
-      }
-      const payRef = reference || `PAY-${nextPayNum}`;
-
-      // 3. Map payment method
-      const validMethods = ['cash', 'card', 'bank_transfer', 'cheque', 'other'];
-      let normMethod = (method || 'cash').toLowerCase().replace(/\s+/g, '_');
-      if (normMethod === 'bank') normMethod = 'bank_transfer';
-      if (!validMethods.includes(normMethod)) normMethod = 'cash';
-
-      const payDate = date ? new Date(date) : new Date();
-
-      // 4. Insert payment record into payments table
-      const { rows: newPay } = await client.query(
-        `INSERT INTO payments (
-          workshop_id, invoice_id, amount, payment_method, reference_num,
-          idempotency_key, recorded_by, paid_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) 
-        RETURNING id, reference_num, amount, paid_at`,
-        [workshopId, invoice.id, payAmount, normMethod, payRef, idempotencyKey || null, actorId, payDate.toISOString()]
-      );
-
-      // 5. Update invoice amount_paid
-      const newPaid = Number(invoice.amount_paid) + payAmount;
-      const newBalance = Math.max(0, Number(invoice.total) - newPaid);
-
-      await client.query(
-        `UPDATE invoices SET amount_paid = $1, updated_at = NOW() WHERE id = $2`,
-        [newPaid, invoice.id]
-      );
-
-      const newStatus = deriveInvoiceStatus(invoice.status, invoice.total, newPaid);
-
-      return {
-        paymentId: newPay[0].id,
-        reference: newPay[0].reference_num,
-        receiptNumber: newPay[0].reference_num,
-        amount: Number(newPay[0].amount),
-        remainingBalance: newBalance,
-        invoiceStatus: newStatus,
-      };
+    if (req.membership?.isPlatformAdmin) throw new ForbiddenError('An active business membership is required.');
+    const { receipt } = await checkout(cashierContext(req), {
+      key: idempotencyKey || req.get('Idempotency-Key'), sessionId, expectedBalance,
+      tenders: [{ amount, method: method || 'cash', reference, tendered: cashTendered }],
+    }, { invoiceId: req.params.id });
+    const [payment] = receipt.payments;
+    return res.status(201).json({
+      paymentId: payment.id, reference: receipt.receipt_number, receiptNumber: receipt.receipt_number, amount: Number(payment.amount),
+      remainingBalance: Number(receipt.remaining_balance),
+      invoiceStatus: Number(receipt.remaining_balance) === 0 ? 'paid' : 'partially_paid',
+      receipt,
     });
-
-    await logAudit({
-      workshopId,
-      dealershipId: workshopId,
-      departmentCode: 'DEP-ACC',
-      actorId,
-      action: 'COLLECT_PAYMENT',
-      entityType: 'payment',
-      entityId: result.paymentId,
-      beforeState: { amountPaid: invoice.amount_paid, balance: invoice.balance_due },
-      afterState: { paymentAmount: payAmount, remainingBalance: result.remainingBalance, status: result.invoiceStatus },
-      metadata: {
-        invoiceId: invoice.id,
-        invoiceRef: invoice.reference,
-        receiptNumber: result.receiptNumber,
-      },
-    });
-
-    res.status(201).json(result);
   } catch (err) {
     next(err);
   }
 });
 
-// POST /api/invoices/:id/void (Void invoice with mandatory >= 10 char reason)
+// POST /api/invoices/:id/void (Void invoice with mandatory >= 10 char reason and GL reversal)
 router.post('/:id/void', requirePermission('invoices', 'edit'), async (req, res, next) => {
   try {
+    if (req.membership?.isPlatformAdmin) throw new ForbiddenError('An active business membership is required.');
     const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const dealershipId = req.dealershipId || workshopId;
     const actorId = req.user?.id || DEFAULT_USER_ID;
     const { id } = req.params;
     const { reason } = req.body;
@@ -676,47 +595,103 @@ router.post('/:id/void', requirePermission('invoices', 'edit'), async (req, res,
       throw new ValidationError('Void reason must be at least 10 characters explaining the justification.');
     }
 
-    const { rows: invRows } = await query(
-      `SELECT id, reference, total, amount_paid, status FROM invoices 
-       WHERE workshop_id = $1 AND (reference = $2 OR id::text = $2)`,
-      [workshopId, id]
-    );
+    const invoice = await withTransaction(async (client) => {
+      const { rows: invRows } = await client.query(
+        `SELECT id, reference, total, amount_paid, status FROM invoices
+         WHERE workshop_id = $1 AND (reference = $2 OR id::text = $2)
+         ORDER BY (id::text = $2) DESC LIMIT 1 FOR UPDATE`,
+        [workshopId, id]
+      );
 
-    if (invRows.length === 0) {
-      throw new NotFoundError('Invoice');
-    }
+      if (invRows.length === 0) {
+        throw new NotFoundError('Invoice');
+      }
 
-    const invoice = invRows[0];
+      const inv = invRows[0];
 
-    if (invoice.status === 'voided') {
-      throw new BusinessRuleError('Invoice is already voided.');
-    }
+      if (inv.status === 'voided') {
+        throw new BusinessRuleError('Invoice is already voided.');
+      }
 
-    if (Number(invoice.amount_paid) > 0) {
-      throw new BusinessRuleError('Cannot void an invoice with recorded payments. Reverse payments first.');
-    }
+      if (Number(inv.amount_paid) > 0) {
+        throw new BusinessRuleError('Cannot void an invoice with recorded payments. Reverse payments first.');
+      }
 
-    await query(
-      `UPDATE invoices 
-       SET status = 'voided', void_reason = $1, voided_at = NOW(), updated_at = NOW()
-       WHERE id = $2`,
-      [cleanReason, invoice.id]
-    );
+      const { rowCount: pendingPayments } = await client.query(
+        `SELECT 1 FROM cashier_pending_payments WHERE workshop_id = $1 AND invoice_id = $2 AND status = 'pending' LIMIT 1`,
+        [workshopId, inv.id]
+      );
+      if (pendingPayments) {
+        throw new BusinessRuleError('Cannot void an invoice with pending payment verifications. Resolve pending payments first.');
+      }
 
-    await logAudit({
-      workshopId,
-      dealershipId: workshopId,
-      departmentCode: 'DEP-ACC',
-      actorId,
-      action: 'INVOICE_VOIDED',
-      entityType: 'invoice',
-      entityId: invoice.id,
-      beforeState: { status: invoice.status },
-      afterState: { status: 'voided', voidReason: cleanReason },
-      metadata: {
-        invoiceRef: invoice.reference,
-        reason: cleanReason,
-      },
+      const { rowCount: activeCounterSale } = await client.query(
+        `SELECT 1 FROM counter_sales WHERE dealership_id = $1 AND invoice_id = $2 AND status <> 'cancelled' LIMIT 1`,
+        [dealershipId, inv.id]
+      );
+      if (activeCounterSale) {
+        throw new BusinessRuleError('Cannot void an active counter-sale invoice without reversing stock movements first.');
+      }
+
+      const { rows: recEntries } = await client.query(
+        `SELECT id, department_code FROM journal_entries
+         WHERE dealership_id = $1 AND reference_type = 'invoice' AND reference_id = $2 AND status = 'posted'`,
+        [dealershipId, inv.id]
+      );
+      if (recEntries.length > 1) {
+        throw new BusinessRuleError('Invoice has multiple recognition journals and requires manual accounting review.');
+      }
+      if (recEntries.length === 1) {
+        const { rows: origLines } = await client.query(
+          `SELECT account_id, party_type, party_id, debit_amount, credit_amount, description
+           FROM journal_lines WHERE entry_id = $1`,
+          [recEntries[0].id]
+        );
+        const reversalLines = origLines.map((l) => ({
+          accountId: l.account_id,
+          debitAmount: String(l.credit_amount),
+          creditAmount: String(l.debit_amount),
+          partyType: l.party_type,
+          partyId: l.party_id,
+          description: `Void invoice ${inv.reference}: ${l.description || 'Reversal'}`,
+        }));
+        await postSynchronousJournalEntry(client, {
+          dealershipId,
+          departmentCode: recEntries[0].department_code || 'DEP-ACC',
+          referenceType: 'invoice_void',
+          referenceId: inv.id,
+          narration: `Void invoice ${inv.reference}: ${cleanReason}`,
+          user: req.user || { id: actorId },
+          lines: reversalLines,
+        });
+      }
+
+      await client.query(
+        `UPDATE invoices
+         SET status = 'voided', void_reason = $1, voided_at = NOW(), updated_at = NOW()
+         WHERE id = $2`,
+        [cleanReason, inv.id]
+      );
+
+      await logAudit({
+        client,
+        workshopId,
+        dealershipId,
+        departmentCode: 'DEP-ACC',
+        actorId,
+        action: 'INVOICE_VOIDED',
+        entityType: 'invoice',
+        entityId: inv.id,
+        beforeState: { status: inv.status },
+        afterState: { status: 'voided', voidReason: cleanReason },
+        metadata: {
+          invoiceRef: inv.reference,
+          reason: cleanReason,
+          reversedJournalEntryId: recEntries[0]?.id || null,
+        },
+      });
+
+      return inv;
     });
 
     res.json({

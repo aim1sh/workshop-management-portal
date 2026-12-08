@@ -185,7 +185,7 @@ export async function fetchBackendApi<T = unknown>(
   if (typeof data === "object" && data !== null) {
     try {
       Object.defineProperty(data, "ok", { value: res.ok, enumerable: false, writable: true })
-      Object.defineProperty(data, "status", { value: res.status, enumerable: false, writable: true })
+      if (!("status" in data)) Object.defineProperty(data, "status", { value: res.status, enumerable: false, writable: true })
       Object.defineProperty(data, "data", { value: data, enumerable: false, writable: true })
       Object.defineProperty(data, "json", { value: async () => data, enumerable: false, writable: true })
     } catch {

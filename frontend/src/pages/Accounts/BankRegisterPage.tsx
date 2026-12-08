@@ -33,11 +33,66 @@ interface BankTransaction {
   reconciled_by_name: string | null
 }
 
-export function BankRegisterPage({ notify }: { notify?: (msg: string) => void }) {
+interface PendingTender {
+  id: string
+  amount: string
+  payment_method: string
+  reference_num: string
+  paid_at: string
+  receipt_number: string
+}
+
+export function BankRegisterPage({ notify, canApprove = false }: { notify?: (msg: string) => void; canApprove?: boolean }) {
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([])
   const [transactions, setTransactions] = useState<BankTransaction[]>([])
   const [selectedAccountId, setSelectedAccountId] = useState<string>("")
   const [loading, setLoading] = useState(false)
+
+  const [pendingTenders, setPendingTenders] = useState<PendingTender[]>([])
+  const [paymentId, setPaymentId] = useState("")
+  const [statementReference, setStatementReference] = useState("")
+  const [settlementDate, setSettlementDate] = useState("")
+  const [statementAmount, setStatementAmount] = useState("")
+  const [settling, setSettling] = useState(false)
+  const [settlementError, setSettlementError] = useState("")
+  const [settlementNotice, setSettlementNotice] = useState("")
+  const [pendingError, setPendingError] = useState("")
+  const selectedTender = pendingTenders.find(p => p.id === paymentId)
+
+  const loadPending = async () => {
+    if (!canApprove) return
+    try {
+      const data = await fetchBackendApi<{items: PendingTender[]}>("cashier/bank-settlements/pending")
+      setPendingTenders(data.items)
+      setPendingError("")
+    } catch (err) {
+      setPendingError(err instanceof Error ? err.message : "Unable to load unsettled payments")
+      setPendingTenders([])
+    }
+  }
+
+  const handleSettlement = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedTender || !selectedAccountId || settling || !canApprove) return
+    setSettling(true)
+    setSettlementError("")
+    setSettlementNotice("")
+    try {
+      await fetchBackendApi("cashier/bank-settlements", {
+        method: "POST",
+        body: JSON.stringify({paymentId, bankAccountId: selectedAccountId,
+          amount: statementAmount, statementReference, settlementDate}),
+      })
+      setPaymentId("")
+      setStatementAmount("")
+      setStatementReference("")
+      setSettlementDate("")
+      setSettlementNotice("Settlement recorded and linked to the General Ledger.")
+      await loadData()
+    } catch (err) {
+      setSettlementError(err instanceof Error ? err.message : "Settlement was not confirmed.")
+    } finally { setSettling(false) }
+  }
 
   const loadData = async () => {
     setLoading(true)
@@ -64,12 +119,13 @@ export function BankRegisterPage({ notify }: { notify?: (msg: string) => void })
       notify?.("Error refreshing bank registers.")
     } finally {
       setLoading(false)
+      await loadPending()
     }
   }
 
   useEffect(() => {
     loadData()
-  }, [])
+  }, [canApprove])
 
   const handleReconcile = async (txId: string) => {
     try {
@@ -139,6 +195,43 @@ export function BankRegisterPage({ notify }: { notify?: (msg: string) => void })
         ))}
       </div>
 
+      {canApprove && (
+        <section className="rounded-xl border border-[#e9ebee] bg-white p-5 space-y-4">
+          <h3 className="font-bold text-[#292c32]">POS clearing settlements</h3>
+          <p className="text-sm text-[#596475]">Match a single external payment to an exact, verified bank statement credit. Batched or fee-adjusted deposits require manual review.</p>
+          {pendingError && <p role="alert" className="text-sm text-red-700">{pendingError}</p>}
+          {settlementError && <p role="alert" className="text-sm text-red-700">{settlementError}</p>}
+          {settlementNotice && <p role="status" className="text-sm text-green-700">{settlementNotice}</p>}
+          {!pendingError && pendingTenders.length === 0 ? <p className="text-sm text-[#596475]">No eligible unsettled tenders.</p> : (
+            <form onSubmit={handleSettlement} className="grid gap-3 md:grid-cols-2">
+              <label className="space-y-1 text-sm">Payment
+                <select required className="w-full border rounded-md p-2" value={paymentId} onChange={e => {setPaymentId(e.target.value);setStatementAmount("");setStatementReference("");setSettlementDate("")}}>
+                  <option value="">Select payment</option>
+                  {pendingTenders.map(p => <option key={p.id} value={p.id}>{p.receipt_number} · {p.payment_method} · PKR {p.amount}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1 text-sm">Bank account
+                <select required className="w-full border rounded-md p-2" value={selectedAccountId} onChange={e => setSelectedAccountId(e.target.value)}>
+                  <option value="">Select bank account</option>
+                  {bankAccounts.map(b => <option key={b.id} value={b.id}>{b.bank_name} · {b.account_title}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1 text-sm">Actual statement credit (PKR)
+                <input required type="number" min="0.01" step="0.01" className="w-full border rounded-md p-2" value={statementAmount} onChange={e => setStatementAmount(e.target.value)} />
+              </label>
+              <label className="space-y-1 text-sm">Statement date
+                <input required type="date" className="w-full border rounded-md p-2" value={settlementDate} onChange={e => setSettlementDate(e.target.value)} />
+              </label>
+              <label className="space-y-1 text-sm md:col-span-2">Bank statement reference
+                <input required maxLength={100} className="w-full border rounded-md p-2" value={statementReference} onChange={e => setStatementReference(e.target.value)} />
+              </label>
+              {selectedTender && <p className="text-sm text-[#596475] md:col-span-2">Expected exact credit: PKR {selectedTender.amount}. Confirm only after checking the bank statement.</p>}
+              <Button type="submit" disabled={settling || !selectedTender || !selectedAccountId || !statementAmount || Number(statementAmount)!==Number(selectedTender.amount)}>{settling ? "Recording…" : "Verify and record settlement"}</Button>
+            </form>
+          )}
+        </section>
+      )}
+
       {/* Transaction Register Table */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
@@ -201,12 +294,16 @@ export function BankRegisterPage({ notify }: { notify?: (msg: string) => void })
                     </td>
                     <td className="py-3 px-4 text-right">
                       {!t.reconciled ? (
-                        <button
-                          onClick={() => handleReconcile(t.id)}
-                          className="inline-flex items-center gap-1 text-xs bg-[#a8431d] hover:bg-[#8f3515] text-white font-semibold px-2.5 py-1 rounded-lg transition-colors shadow-xs"
-                        >
-                          Mark Reconciled
-                        </button>
+                        canApprove ? (
+                          <button
+                            onClick={() => handleReconcile(t.id)}
+                            className="inline-flex items-center gap-1 text-xs bg-[#a8431d] hover:bg-[#8f3515] text-white font-semibold px-2.5 py-1 rounded-lg transition-colors shadow-xs"
+                          >
+                            Mark Reconciled
+                          </button>
+                        ) : (
+                          <span className="text-xs text-[#596475] font-medium">Awaiting Approval</span>
+                        )
                       ) : (
                         <span className="text-xs text-[#596475] font-medium">Verified</span>
                       )}
