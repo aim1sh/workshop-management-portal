@@ -10,10 +10,12 @@ import {
   useNavigate,
 } from "react-router-dom"
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowRight,
   ArrowUpRight,
   Bell,
+  BookOpen,
   Building2,
   CalendarDays,
   Car,
@@ -22,15 +24,18 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
+  Clock,
   FileCheck2,
   FileText,
   Gift,
+  Landmark,
   LayoutDashboard,
   LayoutGrid,
   List,
   Menu,
   Package,
   PanelLeftClose,
+  Receipt,
   Search,
   Settings,
   ShieldAlert,
@@ -85,6 +90,10 @@ import { AuditExplorerPage } from "./pages/Activity/AuditExplorerPage"
 import { ApprovalsPage } from "./pages/Approvals/ApprovalsPage"
 import CashierPage from "./pages/Cashier/CashierPage"
 import { getCashierNavigation } from "./pages/Cashier/navigation"
+import { ChartOfAccountsPage } from "./pages/Accounts/ChartOfAccountsPage"
+import { FinancialReportsPage } from "./pages/Accounts/FinancialReportsPage"
+import { BankRegisterPage } from "./pages/Accounts/BankRegisterPage"
+import { CashierTerminalPage } from "./pages/Cashier/CashierTerminalPage"
 import PlatformLayout from "./pages/Platform/PlatformLayout"
 import { SalesWorkspacePage } from "./pages/Sales/SalesWorkspacePage"
 import { AccountingPage } from "./pages/Accounting/AccountingPage"
@@ -122,6 +131,16 @@ const navGroups: NavGroup[] = [
       ["Service Catalog", "/services", List, "services", "view", "services"],
       ["Estimates", "/estimates", FileCheck2, "work_orders", "view", "estimates"],
       ["Invoices", "/invoices", FileText, "invoices", "view", "invoices"],
+    ],
+  },
+  {
+    label: "ACCOUNTS & FINANCE",
+    items: [
+      ["Chart of Accounts & GL", "/accounts/chart-of-accounts", BookOpen, "accounts", "view"],
+      ["Financial Statements", "/accounts/reports", ChartNoAxesCombined, "accounts", "view"],
+      ["Bank Registers", "/accounts/bank-registers", Landmark, "accounts", "view"],
+      ["Operating Expenses", "/expenses", Wallet, "expenses", "view"],
+      ["Cashier Terminal", "/cashier/terminal", Receipt, "cashier", "view"],
     ],
   },
   {
@@ -178,6 +197,10 @@ const NAV_ICON_MAP: Record<string, LucideIcon> = {
   Wallet,
   Settings,
   Building2,
+  BookOpen,
+  Landmark,
+  Receipt,
+  Clock,
 }
 
 const allNav = navGroups.flatMap((g) => g.items)
@@ -242,7 +265,7 @@ function AppContent() {
       ? tenantInfo.subscription
       : null
 
-  const cashierLinks = currentUser ? getCashierNavigation(currentUser) : []
+  const cashierLinks = currentUser && cashierRole ? getCashierNavigation(currentUser) : []
   const cashierView = location.pathname.startsWith("/cashier/") ? location.pathname.split("/")[2]
     : location.pathname === "/cashier" ? "" : null
   const activeCashierLink = cashierLinks.find(({ view, aliases }) => view === cashierView || (cashierView !== null && aliases?.includes(cashierView)))
@@ -253,6 +276,7 @@ function AppContent() {
     currentUser && !currentUser.isPlatformAdmin && tenantNavigation.length > 0
       ? (() => {
           const groupMap = new Map<string, NavItem[]>()
+          const seenRoutes = new Set<string>()
           for (const item of tenantNavigation) {
             const Icon = NAV_ICON_MAP[item.iconName] || FileText
             const navItem: NavItem = [
@@ -265,6 +289,22 @@ function AppContent() {
             ]
             if (!groupMap.has(item.group)) groupMap.set(item.group, [])
             groupMap.get(item.group)!.push(navItem)
+            seenRoutes.add(item.routePath)
+          }
+          const financeExtras: NavItem[] = [
+            ["Chart of Accounts & GL", "/accounts/chart-of-accounts", BookOpen, "accounts", "view", "gl_accounting"],
+            ["Financial Statements", "/accounts/reports", ChartNoAxesCombined, "accounts", "view", "gl_accounting"],
+            ["Bank Registers", "/accounts/bank-registers", Landmark, "accounts", "view", "gl_accounting"],
+            ["Cashier Terminal", "/cashier/terminal", Receipt, "cashier", "view", "cashier"],
+            ["POS Cashier Review", "/cashier/pending", Clock, "cashier_review", "view", "cashier"],
+          ]
+          const financeGroupKey = groupMap.has("FINANCE") ? "FINANCE" : "ACCOUNTS & FINANCE"
+          if (!groupMap.has(financeGroupKey)) groupMap.set(financeGroupKey, [])
+          for (const extra of financeExtras) {
+            if (!seenRoutes.has(extra[1])) {
+              groupMap.get(financeGroupKey)!.push(extra)
+              seenRoutes.add(extra[1])
+            }
           }
           return Array.from(groupMap.entries()).map(([label, items]) => ({ label, items }))
         })()
@@ -1459,12 +1499,53 @@ function AppContent() {
               path="/expenses"
               element={
                 modEnabled("expenses") && hasPermission(currentUser, "expenses", "view") ? (
-                  <ExpensesPage
-                    currentUser={currentUser}
-                    notify={notify}
-                  />
+                  <ExpensesPage notify={notify} />
                 ) : (
                   <AccessDenied user={currentUser} resourceName="Expenses" />
+                )
+              }
+            />
+            <Route
+              path="/accounts/chart-of-accounts"
+              element={
+                hasPermission(currentUser, "accounts", "view") ? (
+                  <ChartOfAccountsPage notify={notify} />
+                ) : (
+                  <AccessDenied user={currentUser} resourceName="Chart of Accounts" />
+                )
+              }
+            />
+            <Route
+              path="/accounts/reports"
+              element={
+                hasPermission(currentUser, "accounts", "view") ? (
+                  <FinancialReportsPage notify={notify} />
+                ) : (
+                  <AccessDenied user={currentUser} resourceName="Financial Reports" />
+                )
+              }
+            />
+            <Route
+              path="/accounts/bank-registers"
+              element={
+                hasPermission(currentUser, "accounts", "view") ? (
+                  <BankRegisterPage key={currentWorkshop?.id || getActiveWorkshopId()} notify={notify} canApprove={hasPermission(currentUser, "accounts", "approve")} />
+                ) : (
+                  <AccessDenied user={currentUser} resourceName="Bank Registers" />
+                )
+              }
+            />
+            <Route
+              path="/cashier/terminal"
+              element={
+                hasPermission(currentUser, "cashier", "view") ? (
+                  <CashierTerminalPage
+                    notify={notify}
+                    userId={currentUser?.id}
+                    canApprove={hasPermission(currentUser, "accounts", "approve")}
+                  />
+                ) : (
+                  <AccessDenied user={currentUser} resourceName="Cashier Terminal" />
                 )
               }
             />
@@ -1571,7 +1652,7 @@ function AppContent() {
             />
             <Route
               path="/accounting"
-              element={modEnabled("gl_accounting") && hasPermission(currentUser, "reports", "view") ? <AccountingPage /> : <AccessDenied user={currentUser} resourceName="Accounts & General Ledger" />}
+              element={modEnabled("gl_accounting") && hasPermission(currentUser, "accounts", "view") ? <AccountingPage /> : <AccessDenied user={currentUser} resourceName="Accounts & General Ledger" />}
             />
             <Route
               path="/insurance"
@@ -1590,18 +1671,21 @@ function AppContent() {
           </footer>
         </main>
       </div>
-      {toast && (
-        <div className="toast" role="status">
-          <Check size={18} />
-          {toast}
-          <button
-            aria-label="Dismiss notification"
-            onClick={() => setToast("")}
-          >
-            <X size={16} />
-          </button>
-        </div>
-      )}
+      {toast && (() => {
+        const isError = /error|failed|rejected|invalid|unbalanced|forbidden|cancelled|closed/i.test(toast)
+        return (
+          <div className={`toast ${isError ? "toast-error" : ""}`} role="status">
+            {isError ? <AlertCircle size={18} className="text-rose-200" /> : <Check size={18} />}
+            <span>{toast}</span>
+            <button
+              aria-label="Dismiss notification"
+              onClick={() => setToast("")}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )
+      })()}
       {modal === "customer" && (
         hasPermission(currentUser, "customers", "create") ? (
           <Modal title="Add customer" onClose={() => setModal("")}>

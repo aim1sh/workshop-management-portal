@@ -11,9 +11,10 @@ export function sessionStatus(row: SessionRow) {
 }
 
 function amountRows(totals: Totals) {
+  const payouts = decimal(minor(totals.cash_out) + minor(totals.legacy_payouts || "0"))
   return [
     ["Opening cash", totals.opening_cash], ["Cash retained from receipts", totals.cash_receipts],
-    ["Cash in", totals.cash_in], ["Cash payouts", totals.cash_out], ["Cash refunds and reversals", totals.cash_refunds],
+    ["Cash in", totals.cash_in], ["Cash payouts", payouts], ["Cash refunds and reversals", totals.cash_refunds],
     ["Expected cash in drawer", totals.expected_cash], ["Non-cash receipts", totals.non_cash],
     ["Non-cash refunds and reversals", totals.non_cash_refunds],
   ]

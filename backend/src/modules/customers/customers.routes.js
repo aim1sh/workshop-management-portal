@@ -93,7 +93,7 @@ router.post('/', requirePermission('customers', 'create'), async (req, res, next
     // Prevent duplicate customer profiles if same phone already exists
     if (phone && phone.trim()) {
       const { rows: existing } = await query(
-        `SELECT id, full_name, phone, email, cnic_masked, created_at FROM customers 
+        `SELECT id, full_name, phone, email, cnic_masked, created_at FROM customers
          WHERE (workshop_id = $1 OR dealership_id = $2) AND phone = $3 AND is_active = true LIMIT 1`,
         [workshopId, dealershipId, phone.trim()]
       );

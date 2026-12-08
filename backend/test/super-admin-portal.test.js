@@ -80,7 +80,8 @@ test('Boundary Enforcement: Platform Super Admin rejected on tenant API, Tenant 
 test('Super Admin Portal: All 15 sections & safeguards', async () => {
   const ovRes = await api('/api/platform/overview?edition=erp', { token: platformToken });
   assert.equal(ovRes.status, 200);
-  assert.ok(ovRes.body.totalDealerships >= 2);
+  const { rows: [erp] } = await query("SELECT count(*)::int AS count FROM dealerships d JOIN product_editions e ON e.id=d.edition_id WHERE e.key='erp'");
+  assert.equal(ovRes.body.totalDealerships, erp.count);
   assert.ok(Array.isArray(ovRes.body.growthSeries));
 
   const tenRes = await api('/api/platform/tenants?sortBy=name&sortDir=asc&limit=10&offset=0', { token: platformToken });

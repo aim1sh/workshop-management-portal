@@ -589,6 +589,25 @@ router.post('/:id/transitions', requirePermission('work_orders', 'edit'), async 
       throw new BusinessRuleError('Work order is already delivered and cannot be transitioned further.');
     }
 
+    // TASK-6.1.2: Enforce Gate Pass / Vehicle Delivery Exit Controls for unpaid repairs
+    if (nextDbStatus === 'delivered') {
+      const { rows: invRows } = await query(
+        `SELECT id, reference as invoice_number, total, amount_paid, (total - amount_paid) as balance_due FROM invoices WHERE work_order_id = $1`,
+        [current.id]
+      );
+      if (invRows.length > 0 && Number(invRows[0].balance_due) > 0) {
+        const { rows: ccRows } = await query(
+          `SELECT id FROM credit_clearances WHERE work_order_id = $1 AND status = 'approved'`,
+          [current.id]
+        );
+        if (ccRows.length === 0) {
+          throw new ForbiddenError(
+            `RELEASE FORBIDDEN: Outstanding invoice balance of PKR ${invRows[0].balance_due} remains unpaid. Director credit clearance required.`
+          );
+        }
+      }
+    }
+
     await withTransaction(async (client) => {
       await client.query(
         `UPDATE work_orders SET status = $1, updated_at = NOW() WHERE id = $2`,
@@ -891,6 +910,82 @@ router.delete('/:id', async (req, res, next) => {
     });
 
     res.json({ success: true, message: `Work order ${id} deleted successfully.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/work-orders/:id/gate-pass (TASK-6.1.2: Audited Director Authorization for gate pass release)
+router.post('/:id/gate-pass', requirePermission('work_orders', 'view'), async (req, res, next) => {
+  try {
+    const workshopId = req.workshopId || DEFAULT_WORKSHOP_ID;
+    const dealershipId = req.dealershipId || req.membership?.dealership_id || DEFAULT_WORKSHOP_ID;
+    const actorId = req.user?.id || DEFAULT_USER_ID;
+    const { id } = req.params;
+
+    const { rows: woRows } = await query(
+      `SELECT wo.*, c.name as customer_name, v.registration, v.make, v.model
+       FROM work_orders wo
+       LEFT JOIN customers c ON c.id = wo.customer_id
+       LEFT JOIN vehicles v ON v.id = wo.vehicle_id
+       WHERE wo.workshop_id = $1 AND (wo.id::text = $2 OR wo.id = $2::uuid)
+       LIMIT 1`,
+      [workshopId, id]
+    );
+
+    if (woRows.length === 0) {
+      throw new NotFoundError('Work Order');
+    }
+    const wo = woRows[0];
+
+    // Check invoice balance
+    const { rows: invRows } = await query(
+      `SELECT id, reference as invoice_number, total as total_amount, (total - amount_paid) as balance_due FROM invoices WHERE work_order_id = $1`,
+      [wo.id]
+    );
+
+    let creditClearance = null;
+    if (invRows.length > 0 && Number(invRows[0].balance_due) > 0) {
+      const { rows: ccRows } = await query(
+        `SELECT cc.*, u.full_name as authorized_by_name
+         FROM credit_clearances cc
+         LEFT JOIN users u ON u.id = cc.authorized_by
+         WHERE cc.work_order_id = $1 AND cc.status = 'approved'`,
+        [wo.id]
+      );
+
+      if (ccRows.length === 0) {
+        throw new ForbiddenError(
+          `RELEASE FORBIDDEN: Outstanding invoice balance of PKR ${invRows[0].balance_due} remains unpaid. Director credit clearance required.`
+        );
+      }
+      creditClearance = ccRows[0];
+    }
+
+    const gatePassNumber = await getNextSequence({
+      dealershipId,
+      departmentCode: 'DEP-MEC',
+      documentType: 'gate_pass',
+    });
+
+    await logAudit(workshopId, actorId, 'GENERATE_GATE_PASS', 'work_order', wo.id, {
+      gatePassNumber,
+      hasCreditClearance: !!creditClearance,
+      clearanceId: creditClearance?.id,
+    });
+
+    res.json({
+      success: true,
+      gatePassNumber,
+      workOrderId: wo.id,
+      customerName: wo.customer_name,
+      vehicleRegistration: wo.registration,
+      vehicleDetails: `${wo.make || ''} ${wo.model || ''}`.trim(),
+      invoiceNumber: invRows[0]?.invoice_number || null,
+      balanceDue: invRows[0]?.balance_due || '0.00',
+      creditClearance,
+      generatedAt: new Date().toISOString(),
+    });
   } catch (err) {
     next(err);
   }

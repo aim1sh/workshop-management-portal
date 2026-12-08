@@ -146,7 +146,9 @@ export async function fetchBackendApi<T = unknown>(
   endpoint: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const url = `${BACKEND_API_URL.replace(/\/$/, "")}/${endpoint.replace(/^\//, "")}`
+  // Strip redundant leading slashes and optional 'api/' prefix to prevent double /api/api/
+  const cleanEndpoint = endpoint.replace(/^\/?(api\/)?/, "")
+  const url = `${BACKEND_API_URL.replace(/\/$/, "")}/${cleanEndpoint}`
   const token = getStoredToken()
   const deptCode = getActiveDepartmentCode()
   const workshopId = getActiveWorkshopId()
@@ -177,5 +179,18 @@ export async function fetchBackendApi<T = unknown>(
     err.status = res.status
     throw err
   }
-  return res.json() as Promise<T>
+
+  const data = await res.json()
+  // Enhance response with compatibility properties for various call patterns (.ok, .data, .json(), .status)
+  if (typeof data === "object" && data !== null) {
+    try {
+      Object.defineProperty(data, "ok", { value: res.ok, enumerable: false, writable: true })
+      if (!("status" in data)) Object.defineProperty(data, "status", { value: res.status, enumerable: false, writable: true })
+      Object.defineProperty(data, "data", { value: data, enumerable: false, writable: true })
+      Object.defineProperty(data, "json", { value: async () => data, enumerable: false, writable: true })
+    } catch {
+      // Ignore if non-extensible
+    }
+  }
+  return data as T
 }

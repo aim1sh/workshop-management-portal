@@ -14,7 +14,7 @@ router.get('/search', requirePermission('vehicles', 'view'), async (req, res, ne
     }
 
     const { rows } = await query(
-      `SELECT 
+      `SELECT
         v.id as vehicle_id,
         v.make,
         v.model,
@@ -31,9 +31,9 @@ router.get('/search', requirePermission('vehicles', 'view'), async (req, res, ne
        LEFT JOIN customers c ON c.id = cvo.customer_id
        WHERE v.workshop_id = $1 AND v.is_active = true
          AND (
-           v.registration ILIKE $2 OR 
-           c.phone ILIKE $2 OR 
-           v.vin ILIKE $2 OR 
+           v.registration ILIKE $2 OR
+           c.phone ILIKE $2 OR
+           v.vin ILIKE $2 OR
            v.engine_number ILIKE $2 OR
            c.full_name ILIKE $2
          )
@@ -125,7 +125,7 @@ router.get('/:id/history', requirePermission('vehicles', 'view'), async (req, re
 
     // 1. Locate vehicle by UUID or registration plate
     const { rows: vRows } = await query(
-      `SELECT 
+      `SELECT
         v.id, v.make, v.model, v.year, v.registration, v.vin, v.engine_number, v.current_mileage_km,
         c.id as customer_id, c.full_name as owner_name, c.phone as owner_phone
        FROM vehicles v
@@ -148,7 +148,7 @@ router.get('/:id/history', requirePermission('vehicles', 'view'), async (req, re
 
     // 2. Query all work orders for this vehicle
     const { rows: woRows } = await query(
-      `SELECT 
+      `SELECT
         wo.id,
         wo.job_reference,
         wo.status,
@@ -312,8 +312,8 @@ router.post('/', requirePermission('vehicles', 'create'), async (req, res, next)
     if (existing.length > 0) {
       vehicleId = existing[0].id;
       await query(
-        `UPDATE vehicles SET 
-          make = $1, model = $2, 
+        `UPDATE vehicles SET
+          make = $1, model = $2,
           year = COALESCE($3, year),
           current_mileage_km = COALESCE($4, current_mileage_km),
           vin = COALESCE($5, vin),

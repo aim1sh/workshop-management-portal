@@ -20,7 +20,7 @@ test('cashier acceptance seed is complete and idempotent', async () => {
 
   const { rows: [counts] } = await query(
     `SELECT
-       (SELECT count(*)::int FROM cashier_receipts WHERE receipt_number LIKE 'PP-REC-DEMO-%') AS receipts,
+       (SELECT count(*)::int FROM pos_checkout_receipts WHERE receipt_number LIKE 'PP-REC-DEMO-%') AS receipts,
        (SELECT count(*)::int FROM payments WHERE idempotency_key LIKE 'cashier-demo-%') AS tenders,
        (SELECT count(*)::int FROM cashier_requests WHERE id::text LIKE 'ca500000-0000-4000-8000-00000000006%') AS requests,
        (SELECT count(*)::int FROM cashier_closings WHERE id::text LIKE 'ca500000-0000-4000-8000-00000000009%') AS closings`
@@ -29,7 +29,7 @@ test('cashier acceptance seed is complete and idempotent', async () => {
 
   const { rows: [cash] } = await query(
     `SELECT r.amount AS applied, p.cash_tendered AS tendered, p.cash_change AS change
-     FROM cashier_receipts r JOIN payments p ON p.receipt_id = r.id
+     FROM pos_checkout_receipts r JOIN payments p ON p.receipt_id = r.id
      WHERE r.receipt_number = 'PP-REC-DEMO-0001'`
   );
   assert.deepEqual(cash, { applied: '5000.00', tendered: '6000.00', change: '1000.00' });

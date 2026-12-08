@@ -65,6 +65,7 @@ async function runUp() {
     throw err;
   }
   try {
+    await client.query(readFileSync(join(__dirname, 'finance-upgrade-preflight.sql'), 'utf8'));
     await ensureMigrationsTable(client);
     const applied = await getApplied(client);
 

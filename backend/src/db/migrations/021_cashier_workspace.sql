@@ -16,20 +16,29 @@ CREATE TABLE cash_registers (
   UNIQUE (workshop_id, code)
 );
 
-CREATE TABLE cashier_sessions (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  workshop_id UUID NOT NULL REFERENCES workshops(id),
-  register_id UUID NOT NULL REFERENCES cash_registers(id),
-  register_name TEXT NOT NULL,
-  cashier_id UUID NOT NULL REFERENCES users(id),
-  cashier_name TEXT NOT NULL,
-  business_name TEXT NOT NULL,
-  opening_cash NUMERIC(12,2) NOT NULL CHECK (opening_cash >= 0),
-  opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  closed_at TIMESTAMPTZ
-);
-CREATE UNIQUE INDEX cashier_one_open_session ON cashier_sessions (workshop_id, cashier_id) WHERE closed_at IS NULL;
-CREATE UNIQUE INDEX cashier_one_open_register ON cashier_sessions (register_id) WHERE closed_at IS NULL;
+-- Extend the canonical Phase 1 shift table; do not recreate or replace it.
+ALTER TABLE cashier_sessions
+  ADD COLUMN workshop_id UUID REFERENCES workshops(id),
+  ADD COLUMN register_id UUID REFERENCES cash_registers(id),
+  ADD COLUMN register_name TEXT,
+  ADD COLUMN cashier_name TEXT,
+  ADD COLUMN business_name TEXT;
+
+-- Only infer a historical workshop where there is exactly one possible match.
+-- Ambiguous legacy shifts are left for reviewed reconciliation.
+WITH single_workshop AS (
+  SELECT dealership_id, (array_agg(id ORDER BY id))[1] AS id
+  FROM workshops GROUP BY dealership_id HAVING count(*) = 1
+)
+UPDATE cashier_sessions s
+SET workshop_id = w.id, business_name = w.name, cashier_name = u.full_name,
+    register_name = s.terminal_id
+FROM single_workshop sw JOIN workshops w ON w.id = sw.id, users u
+WHERE s.dealership_id = sw.dealership_id AND u.id = s.cashier_id
+  AND s.workshop_id IS NULL;
+
+CREATE UNIQUE INDEX cashier_one_open_register ON cashier_sessions (register_id)
+  WHERE register_id IS NOT NULL AND status = 'open';
 CREATE INDEX cashier_session_history ON cashier_sessions (workshop_id, opened_at DESC);
 
 CREATE TABLE cashier_closings (
@@ -49,7 +58,7 @@ CREATE TABLE cashier_closings (
   CHECK (counted_cash = expected_cash OR length(trim(coalesce(reason, ''))) >= 10)
 );
 
-CREATE TABLE cashier_receipts (
+CREATE TABLE pos_checkout_receipts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   workshop_id UUID NOT NULL REFERENCES workshops(id),
   invoice_id UUID NOT NULL REFERENCES invoices(id),
@@ -62,12 +71,12 @@ CREATE TABLE cashier_receipts (
   issued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (workshop_id, receipt_number)
 );
-CREATE INDEX cashier_receipt_history ON cashier_receipts (workshop_id, issued_at DESC);
-CREATE INDEX cashier_receipt_invoice ON cashier_receipts (invoice_id);
-CREATE INDEX cashier_receipt_session ON cashier_receipts (session_id);
+CREATE INDEX cashier_receipt_history ON pos_checkout_receipts (workshop_id, issued_at DESC);
+CREATE INDEX cashier_receipt_invoice ON pos_checkout_receipts (invoice_id);
+CREATE INDEX cashier_receipt_session ON pos_checkout_receipts (session_id);
 
 ALTER TABLE payments
-  ADD COLUMN receipt_id UUID REFERENCES cashier_receipts(id),
+  ADD COLUMN receipt_id UUID REFERENCES pos_checkout_receipts(id),
   ADD COLUMN cash_tendered NUMERIC(12,2),
   ADD COLUMN cash_change NUMERIC(12,2),
   ADD CONSTRAINT payment_receipt_tender_valid CHECK (
@@ -91,7 +100,7 @@ CREATE TABLE cashier_pending_payments (
   method TEXT NOT NULL CHECK (method IN ('card','bank_transfer','cheque','other')),
   external_reference TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','rejected')),
-  receipt_id UUID UNIQUE REFERENCES cashier_receipts(id),
+  receipt_id UUID UNIQUE REFERENCES pos_checkout_receipts(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   decided_by UUID REFERENCES users(id),
   decided_at TIMESTAMPTZ,
@@ -180,7 +189,7 @@ END;
 $$;
 CREATE TRIGGER cashier_payment_immutable BEFORE UPDATE OR DELETE ON payments
   FOR EACH ROW EXECUTE FUNCTION protect_cashier_posted_record();
-CREATE TRIGGER cashier_receipt_immutable BEFORE UPDATE OR DELETE ON cashier_receipts
+CREATE TRIGGER pos_checkout_receipt_immutable BEFORE UPDATE OR DELETE ON pos_checkout_receipts
   FOR EACH ROW EXECUTE FUNCTION protect_cashier_posted_record();
 CREATE TRIGGER cashier_effect_immutable BEFORE UPDATE OR DELETE ON cashier_effects
   FOR EACH ROW EXECUTE FUNCTION protect_cashier_posted_record();

@@ -12,6 +12,8 @@
  * without changing its opening cash or posted drawer activity.
  */
 import pg from 'pg';
+import { postCashierJournal } from '../../../modules/finance/cashierJournal.js';
+import { postSynchronousJournalEntry } from '../../../modules/accounts/ledgerService.js';
 import { config } from '../../../config/index.js';
 
 const IDS = {
@@ -91,7 +93,7 @@ const ago = ({ days = 0, hours = 0, minutes = 0 }) => new Date(
 async function requirePrerequisites(client) {
   const { rows: [row] } = await client.query(
     `SELECT
-       to_regclass('public.cashier_receipts') IS NOT NULL AS migrated,
+       to_regclass('public.pos_checkout_receipts') IS NOT NULL AS migrated,
        EXISTS (SELECT 1 FROM workshops WHERE id = $1) AS workshop,
        EXISTS (SELECT 1 FROM users WHERE id = $2) AS cashier,
        EXISTS (SELECT 1 FROM users WHERE id = $3) AS approver,
@@ -113,13 +115,25 @@ async function insertInvoices(client) {
     [IDS.invoiceCorrected, 'INV-CASH-DEMO-005', 7000, 6000, 'Receipt with a completed partial refund'],
   ];
   for (const [id, reference, total, paid, description] of rows) {
-    await client.query(
+    const inserted = await client.query(
       `INSERT INTO invoices
        (id, workshop_id, customer_id, reference, status, subtotal, total, amount_paid, issued_at, created_by, notes)
        VALUES ($1,$2,$3,$4,'issued',$5,$5,$6,NOW() - INTERVAL '3 days',$7,$8)
        ON CONFLICT (id) DO NOTHING`,
       [id, IDS.workshop, IDS.customer, reference, total, paid, IDS.cashier, 'Synthetic cashier QA fixture']
     );
+    if (inserted.rowCount) {
+      const { rows } = await client.query("SELECT account_code,id FROM chart_of_accounts WHERE dealership_id=$1 AND account_code IN ('1050','4010') AND is_active", [IDS.dealership]);
+      const accounts = new Map(rows.map(row => [row.account_code,row.id]));
+      await postSynchronousJournalEntry(client, {
+        dealershipId: IDS.dealership, departmentCode: 'DEP-MEC', entryDate: ago({days:3}),
+        referenceType: 'invoice', referenceId: id, narration: description, user: {id: IDS.cashier},
+        lines: [
+          {accountId: accounts.get('1050'), debitAmount: total, partyType:'customer', partyId: IDS.customer},
+          {accountId: accounts.get('4010'), creditAmount: total},
+        ],
+      });
+    }
     await client.query(
       `INSERT INTO invoice_line_items
        (id, invoice_id, item_type, description, quantity, unit_price, line_total, sort_order)
@@ -146,10 +160,10 @@ async function insertSessions(client) {
   ]) {
     await client.query(
       `INSERT INTO cashier_sessions
-       (id, workshop_id, register_id, register_name, cashier_id, cashier_name, business_name, opening_cash, opened_at, closed_at)
-       VALUES ($1,$2,$3,'Cashier training register',$4,'Zainab Bibi','AutoCare Workshop',$5,${opened},${closed})
+       (id, dealership_id, workshop_id, register_id, register_name, cashier_id, cashier_name, business_name, opening_cash, opened_at, closed_at, session_number,status,expected_cash,actual_cash,discrepancy)
+       VALUES ($1,'00000000-0000-0000-0000-000000000001',$2,$3,'Cashier training register',$4,'Zainab Bibi','AutoCare Workshop',$5,${opened},${closed},$6,'closed',$7,$8,$8::numeric-$7::numeric)
        ON CONFLICT (id) DO NOTHING`,
-      [id, IDS.workshop, register.id, IDS.cashier, opening]
+      [id, IDS.workshop, register.id, IDS.cashier, opening, id === IDS.sessionExact ? 'DEMO-EXACT' : 'DEMO-VARIANCE', id === IDS.sessionExact ? 11000 : 7500, id === IDS.sessionExact ? 11000 : 7490]
     );
   }
   const { rows: [open] } = await client.query(
@@ -163,17 +177,22 @@ async function insertSessions(client) {
   if (registerUse) return { openSessionId: null, createdOpenSession: false };
   await client.query(
     `INSERT INTO cashier_sessions
-     (id, workshop_id, register_id, register_name, cashier_id, cashier_name, business_name, opening_cash, opened_at)
-     VALUES ($1,$2,$3,'Cashier training register',$4,'Zainab Bibi','AutoCare Workshop',2000,NOW() - INTERVAL '2 hours')
+     (id, dealership_id, workshop_id, register_id, register_name, cashier_id, cashier_name, business_name, opening_cash, opened_at, session_number, expected_cash)
+     VALUES ($1,'00000000-0000-0000-0000-000000000001',$2,$3,'Cashier training register',$4,'Zainab Bibi','AutoCare Workshop',2000,NOW() - INTERVAL '2 hours','DEMO-OPEN',2000)
      ON CONFLICT (id) DO NOTHING`,
     [IDS.sessionOpen, IDS.workshop, register.id, IDS.cashier]
   );
   return { openSessionId: IDS.sessionOpen, createdOpenSession: true };
 }
 
+async function postFixtureEvent(client, actorId, entry) {
+  const prior = await client.query('SELECT 1 FROM finance_cashier_journal WHERE source_type=$1 AND source_id=$2', [entry.source, entry.sourceId]);
+  if (!prior.rowCount) await postCashierJournal(client, {workshopId:IDS.workshop, dealershipId:IDS.dealership, actorId}, entry);
+}
+
 async function insertReceipt(client, receipt, payments) {
   await client.query(
-    `INSERT INTO cashier_receipts
+    `INSERT INTO pos_checkout_receipts
      (id, workshop_id, invoice_id, session_id, cashier_id, receipt_number, amount, remaining_balance, snapshot, issued_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
      ON CONFLICT (id) DO NOTHING`,
@@ -193,14 +212,7 @@ async function insertReceipt(client, receipt, payments) {
     );
     const debit = payment.method === 'cash' ? '1011' : payment.method === 'card' ? '1021'
       : payment.method === 'bank_transfer' ? '1020' : '1022';
-    await client.query(
-      `INSERT INTO finance_cashier_journal
-       (id, workshop_id, session_id, source_type, source_id, invoice_id, debit_account, credit_account, amount, posted_by, posted_at)
-       VALUES (md5($1)::uuid,$2,$3,'payment',$4,$5,$6,'1100',$7,$8,$9)
-       ON CONFLICT (source_type, source_id) DO NOTHING`,
-      [`cashier-journal-${payment.id}`, IDS.workshop, receipt.sessionId, payment.id,
-        receipt.invoiceId, debit, payment.amount, IDS.cashier, receipt.issuedAt]
-    );
+    await postFixtureEvent(client, IDS.cashier, {source:'payment',sourceId:payment.id,sessionId:receipt.sessionId,invoiceId:receipt.invoiceId,debit,credit:'1100',amount:payment.amount,entryDate:receipt.issuedAt});
   }
 }
 
@@ -284,14 +296,7 @@ async function insertRequests(client) {
      ON CONFLICT (request_id) DO NOTHING`,
     [IDS.effectCompleted, IDS.workshop, IDS.sessionVariance, IDS.requestCompleted, IDS.cashier]
   );
-  await client.query(
-    `INSERT INTO finance_cashier_journal
-     (id, workshop_id, session_id, source_type, source_id, invoice_id, debit_account, credit_account, amount, posted_by, posted_at)
-     VALUES (md5($1)::uuid,$2,$3,'refund',$4,$5,'1100','1011',1000,$6,NOW() - INTERVAL '1 day 2 hours')
-     ON CONFLICT (source_type, source_id) DO NOTHING`,
-    [`cashier-journal-${IDS.effectCompleted}`, IDS.workshop, IDS.sessionVariance,
-      IDS.effectCompleted, IDS.invoiceCorrected, IDS.cashier]
-  );
+  await postFixtureEvent(client, IDS.cashier, {source:'refund',sourceId:IDS.effectCompleted,sessionId:IDS.sessionVariance,invoiceId:IDS.invoiceCorrected,debit:'1100',credit:'1011',amount:1000,entryDate:ago({days:1,hours:2})});
 }
 
 async function insertClosings(client) {
@@ -317,13 +322,7 @@ async function insertClosings(client) {
     [IDS.closingVariance, IDS.sessionVariance, totals({ opening: 1500, cash: 7000, nonCash: 5000, refunds: 1000, expected: 7500 }),
       IDS.cashier, IDS.approvalVariance]
   );
-  await client.query(
-    `INSERT INTO finance_cashier_journal
-     (id, workshop_id, session_id, source_type, source_id, debit_account, credit_account, amount, posted_by, posted_at)
-     VALUES (md5($1)::uuid,$2,$3,'closing_variance',$4,'5090','1011',10,$5,NOW() - INTERVAL '20 hours')
-     ON CONFLICT (source_type, source_id) DO NOTHING`,
-    [`cashier-journal-${IDS.closingVariance}`, IDS.workshop, IDS.sessionVariance, IDS.closingVariance, IDS.approver]
-  );
+  await postFixtureEvent(client, IDS.approver, {source:'closing_variance',sourceId:IDS.closingVariance,sessionId:IDS.sessionVariance,debit:'5090',credit:'1011',amount:10,entryDate:ago({hours:20})});
 }
 
 async function insertPendingPayment(client, openSessionId) {

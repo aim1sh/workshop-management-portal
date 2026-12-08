@@ -1,3 +1,4 @@
+import { getDrawerTotals } from './drawerTotals.js';
 import { createHash } from 'node:crypto';
 import { logAudit } from '../../middleware/audit.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/errors.js';
@@ -129,7 +130,7 @@ export async function invoiceDetails(db, ctx, id) {
     `SELECT p.id, p.amount, p.payment_method, p.reference_num, p.paid_at, r.receipt_number,
        coalesce((SELECT sum(cr.amount) FROM cashier_requests cr JOIN cashier_effects ce ON ce.request_id = cr.id
          WHERE cr.payment_id = p.id AND cr.workshop_id = $1), 0) AS corrected
-     FROM payments p LEFT JOIN cashier_receipts r ON r.id = p.receipt_id AND r.workshop_id = $1
+     FROM payments p LEFT JOIN pos_checkout_receipts r ON r.id = p.receipt_id AND r.workshop_id = $1
      WHERE p.workshop_id = $1 AND p.invoice_id = $2 ORDER BY p.paid_at, p.id`,
     [ctx.workshopId, invoice.id]
   );
@@ -142,31 +143,15 @@ export async function lockSession(db, ctx, sessionId) {
      AND (${sessionId ? 's.id = $2' : 's.cashier_id = $2 AND s.closed_at IS NULL'}) FOR UPDATE`,
     [ctx.workshopId, sessionId || ctx.actorId]
   );
-  if (!session || session.closed_at) throw new ConflictError('This checkout needs an open cash session.');
+  if (!session || session.status !== 'open' || session.closed_at) throw new ConflictError('This checkout needs an open cash session.');
   return session;
 }
 
 export async function sessionTotals(db, ctx, session) {
-  const { rows: [totals] } = await db.query(
-    `SELECT
-       coalesce((SELECT sum(p.amount) FROM payments p JOIN cashier_receipts r ON r.id = p.receipt_id
-         WHERE p.workshop_id = $1 AND r.workshop_id = $1 AND r.session_id = $2 AND p.payment_method = 'cash'), 0) AS cash_receipts,
-       coalesce((SELECT sum(p.amount) FROM payments p JOIN cashier_receipts r ON r.id = p.receipt_id
-         WHERE p.workshop_id = $1 AND r.workshop_id = $1 AND r.session_id = $2 AND p.payment_method <> 'cash'), 0) AS non_cash,
-       coalesce(sum(r.amount) FILTER (WHERE r.kind = 'cash_in'), 0) AS cash_in,
-       coalesce(sum(r.amount) FILTER (WHERE r.kind = 'cash_out'), 0) AS cash_out,
-       coalesce(sum(r.amount) FILTER (WHERE r.kind IN ('refund','reversal') AND p.payment_method = 'cash'), 0) AS cash_refunds,
-       coalesce(sum(r.amount) FILTER (WHERE r.kind IN ('refund','reversal') AND p.payment_method <> 'cash'), 0) AS non_cash_refunds,
-       (SELECT count(*)::int FROM cashier_pending_payments pp WHERE pp.session_id = $2 AND pp.workshop_id = $1
-         AND pp.status = 'pending') AS pending_count
-     FROM cashier_effects e JOIN cashier_requests r ON r.id = e.request_id AND r.workshop_id = e.workshop_id
-     LEFT JOIN payments p ON p.id = r.payment_id AND p.workshop_id = e.workshop_id
-     WHERE e.workshop_id = $1 AND e.session_id = $2`, [ctx.workshopId, session.id]
-  );
-  const opening = session.opening_cash;
-  const expected = money(dbCents(opening) + dbCents(totals.cash_receipts) + dbCents(totals.cash_in)
-    - dbCents(totals.cash_out) - dbCents(totals.cash_refunds));
-  return { ...totals, opening_cash: opening, expected_cash: expected };
+  if (session.dealership_id !== ctx.dealershipId || session.workshop_id !== ctx.workshopId) {
+    throw new ConflictError('Session is outside the active workshop.');
+  }
+  return getDrawerTotals(db, session);
 }
 
 export async function updateInvoiceBalance(db, ctx, invoice, appliedCents) {

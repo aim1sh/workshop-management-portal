@@ -29,6 +29,8 @@ import adminUsersRoutes from './modules/admin/users.routes.js';
 import documentRoutes from './modules/documents/documents.routes.js';
 import approvalRoutes from './modules/approvals/approvals.routes.js';
 import platformRoutes from './modules/platform/platform.routes.js';
+import accountsRoutes from './modules/accounts/accounts.routes.js';
+import expensesRoutes from './modules/expenses/expenses.routes.js';
 import salesRoutes from './modules/sales/sales.routes.js';
 import accountingRoutes from './modules/accounting/accounting.routes.js';
 import insuranceRoutes from './modules/insurance/insurance.routes.js';
@@ -109,6 +111,8 @@ app.use('/api/work-orders', requireTenantActive, requireModule('work_orders'), w
 app.use('/api/customers', requireTenantActive, requireModule('customers'), customerRoutes);
 app.use('/api/documents', requireTenantActive, requireModule('customers'), documentRoutes);
 app.use('/api/approvals', requireTenantActive, requireModule('approvals'), approvalRoutes);
+app.use('/api/accounts', requireTenantActive, accountsRoutes);
+app.use('/api/expenses', requireTenantActive, expensesRoutes);
 app.use('/api/vehicles', requireTenantActive, requireModule('vehicles'), vehicleRoutes);
 app.use('/api/services', requireTenantActive, requireModule('services'), serviceRoutes);
 app.use('/api/estimates', requireTenantActive, requireModule('estimates'), estimateRoutes);

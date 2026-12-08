@@ -45,7 +45,7 @@ browser eval '(() => {
   const realFetch = window.fetch.bind(window);
   window.fetch = async (...args) => {
     const response = await realFetch(...args);
-    if (String(args[0]).endsWith("/cashier/pos/checkout") && response.status === 201) {
+    if (String(args[0]).endsWith("/cashier/workspace/pos/checkout") && response.status === 201) {
       window.fetch = realFetch;
       throw new TypeError("Synthetic lost checkout response");
     }

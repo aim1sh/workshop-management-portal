@@ -54,6 +54,7 @@ export interface Totals {
   opening_cash: string
   cash_receipts: string
   non_cash: string
+  legacy_payouts?: string
   cash_in: string
   cash_out: string
   cash_refunds: string
